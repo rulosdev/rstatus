@@ -2,9 +2,6 @@ import zlib
 
 
 class CompressionHandler:
-    """
-    Class that handles compression and decompression of data using zlib.
-    """
     def __init__(self):
         self.compression_enabled = False
         self.compression_threshold = -1  # -1 means that the compression is disabled

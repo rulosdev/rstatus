@@ -18,7 +18,8 @@ class Resolver:
         
         except (socket.gaierror, OSError, UnicodeError):
             return None
-        
+
+    @staticmethod
     def minecraft_port(domain: str) -> Optional[int]:
         """
         This method is used to get the Minecraft server port from a domain.

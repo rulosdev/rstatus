@@ -9,15 +9,15 @@ from ..packets.base import MinecraftPacket
 
 class MinecraftClient:
     def __init__(
-            self,
-            server_address: str,
-            server_port: int = 25565,
-            timeout: int = 5,
-            bungeehack: bool = False,
-            proxy_type: Optional[str] = None,
-            proxy_address: Optional[str] = None,
-            proxy_port: Optional[int] = None,
-            debug: bool = False,
+        self,
+        server_address: str,
+        server_port: int = 25565,
+        timeout: int = 5,
+        bungeehack: bool = False,
+        proxy_type: Optional[str] = None,
+        proxy_address: Optional[str] = None,
+        proxy_port: Optional[int] = None,
+        debug: bool = False,
     ):
         """
         Initialize a new MinecraftClient instance with server and connection settings.
@@ -35,7 +35,7 @@ class MinecraftClient:
         self.server_port: int = server_port
         self.timeout: int = timeout
         self.bungeehack: bool = bungeehack
-        self.sock: Union[socket.socket, None] = None
+        self.sock: Optional[socket.socket] = None
         self.compression_handler = CompressionHandler()
 
         # Proxy settings

@@ -49,7 +49,7 @@ class ClearResponse:
         }
 
         for code in codes.items():
-            message = message.replace(code[0], f'&{code[1]}').replace(code[0], f'&{code[1]}')
+            message: str = message.replace(code[0], f'&{code[1]}').replace(code[0], f'&{code[1]}')
 
         message = message.replace('<newline>', '\n')
         return message
