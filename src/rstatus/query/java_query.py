@@ -61,11 +61,11 @@ class SyncJavaQuery:
         self.login_packet_mode: Optional[int] = None
         self.tried_login_modes: list[int] = []
 
-    def status(self, bot: bool = True) -> Optional[JavaServerResponse]:
+    def status(self, bot: bool = False) -> Optional[JavaServerResponse]:
         """
         Query the server's status and, when asked, add the login probe result.
 
-        :param bool bot: whether to run the login probe for the bot_response field.
+        :param bool bot: whether to also run the login probe, which logs in as a player, for bot_response.
         :return Optional[JavaServerResponse]: the status, or None when the server could not be queried.
         """
         try:

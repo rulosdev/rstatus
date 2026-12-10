@@ -401,6 +401,22 @@ def test_login_probe_sends_the_login_start_its_protocol_expects(java_server: Cal
     assert server.login_starts == [_varint(0x00) + _string('Tarima') + tail]
 
 
+def test_no_query_logs_in_unless_asked(java_server: Callable[..., FakeJavaServer]) -> None:
+    """With no bot argument, neither client logs in: the server sees only status handshakes."""
+    server: FakeJavaServer = java_server()
+    target: str = f'localhost:{server.port}'
+    answers: list = [
+        RStatusClient(target).get_server_data(),
+        RStatusClient(target).get_java_server_data(),
+        asyncio.run(AsyncRStatusClient(target).get_server_data()),
+        asyncio.run(AsyncRStatusClient(target).get_java_server_data()),
+    ]
+
+    assert all(data is not None and data.bot_response == '' for data in answers)
+    assert server.login_starts == []
+    assert all(handshake[3] == 1 for handshake in server.handshakes)
+
+
 def test_async_login_probe_labels_the_kick(java_server: Callable[..., FakeJavaServer]) -> None:
     """The async client's login probe, run in a thread, gives the same label."""
     server: FakeJavaServer = java_server()

@@ -43,11 +43,11 @@ class RStatusClient:
         self.server_port: int = java_target.port
         self._bedrock_target: Optional[Target] = None
 
-    def get_server_data(self, bot: bool = True) -> Union[JavaServerResponse, BedrockServerResponse, None]:
+    def get_server_data(self, bot: bool = False) -> Union[JavaServerResponse, BedrockServerResponse, None]:
         """
         Query the server, trying Java first and falling back to Bedrock.
 
-        :param bool bot: whether the Java query runs the login probe.
+        :param bool bot: whether the Java query also runs the login probe, which logs in as a player.
         :return Union[JavaServerResponse, BedrockServerResponse, None]: the status, or None when both queries failed.
         """
         java_data: Optional[JavaServerResponse] = self.get_java_server_data(bot=bot)
@@ -57,11 +57,11 @@ class RStatusClient:
 
         return self.get_bedrock_server_data()
 
-    def get_java_server_data(self, bot: bool = True) -> Optional[JavaServerResponse]:
+    def get_java_server_data(self, bot: bool = False) -> Optional[JavaServerResponse]:
         """
         Query the server as a Java server.
 
-        :param bool bot: whether to run the login probe for the bot_response field.
+        :param bool bot: whether to also run the login probe, which logs in as a player, for bot_response.
         :return Optional[JavaServerResponse]: the status, or None when the query failed.
         """
         return self._java_query().status(bot=bot)

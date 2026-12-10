@@ -44,7 +44,7 @@ def test_get_server_data_falls_back_to_bedrock(monkeypatch: pytest.MonkeyPatch) 
         def __init__(self, *args: object, **kwargs: object) -> None:
             pass
 
-        def status(self, bot: bool = True) -> Optional[object]:
+        def status(self, bot: bool = False) -> Optional[object]:
             """Record the Java call and find nothing."""
             calls.append('java')
             return None

@@ -6,8 +6,8 @@ All notable changes to this project are kept here. The format follows
 
 ## [1.0.0]
 
-First stable release. The public API (`RStatusClient` and its methods) is unchanged from 0.x, so existing code
-keeps working.
+First stable release. The public API (`RStatusClient` and its methods) keeps its names and signatures from 0.x.
+One default changed: the login probe is now opt-in, so code that reads `bot_response` must pass `bot=True`.
 
 ### Added
 
@@ -25,6 +25,10 @@ keeps working.
 
 ### Changed
 
+- **The login probe is opt-in.** `get_server_data()` and `get_java_server_data()` default to `bot=False` on both
+  clients, so a status query is only a status query: it no longer logs in as a player, which left "not
+  whitelisted" lines in server consoles, could trip anti-bot plugins and opened extra connections. Pass `bot=True`
+  to get `bot_response` as before.
 - The library logs through `logging.getLogger("rstatus")` instead of printing. It is silent until the application
   configures logging; `debug=True` still shows what it does.
 - Internals moved to composition: a pure protocol/parsing core, a transport layer and per-query state, in place of

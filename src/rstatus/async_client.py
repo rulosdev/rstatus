@@ -53,11 +53,11 @@ class AsyncRStatusClient:
         if debug:
             enable_debug_logging()
 
-    async def get_server_data(self, bot: bool = True) -> Union[JavaServerResponse, BedrockServerResponse, None]:
+    async def get_server_data(self, bot: bool = False) -> Union[JavaServerResponse, BedrockServerResponse, None]:
         """
         Query the server, trying Java first and falling back to Bedrock.
 
-        :param bool bot: whether the Java query runs the login probe.
+        :param bool bot: whether the Java query also runs the login probe, which logs in as a player.
         :return Union[JavaServerResponse, BedrockServerResponse, None]: the status, or None when both queries failed.
         """
         java_data: Optional[JavaServerResponse] = await self.get_java_server_data(bot=bot)
@@ -67,11 +67,11 @@ class AsyncRStatusClient:
 
         return await self.get_bedrock_server_data()
 
-    async def get_java_server_data(self, bot: bool = True) -> Optional[JavaServerResponse]:
+    async def get_java_server_data(self, bot: bool = False) -> Optional[JavaServerResponse]:
         """
         Query the server as a Java server, without blocking the event loop.
 
-        :param bool bot: whether to run the login probe for the bot_response field.
+        :param bool bot: whether to also run the login probe, which logs in as a player, for bot_response.
         :return Optional[JavaServerResponse]: the status, or None when the query failed.
         """
         target: Target = await self._resolved()

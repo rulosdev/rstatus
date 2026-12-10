@@ -19,8 +19,8 @@ a synchronous client, an `asyncio` client for querying many servers at once, and
 - **Up-to-date protocol table**, through the latest Java Edition release.
 - **Hardened against bad replies**: malformed or hostile responses give `None`, never an exception from deep inside.
 - **Fully typed** and shipped with a `py.typed` marker, so your editor and type checker see the types.
-- **Login probe** (Java only, opt-in): reads what a server's login step reveals about its security posture
-  (premium mode, whitelist, BungeeCord IP forwarding, and so on).
+- **Login probe** (Java only, off unless you ask for it): reads what a server's login step reveals about its
+  security posture (premium mode, whitelist, BungeeCord IP forwarding, and so on).
 
 ## Installation
 
@@ -40,7 +40,7 @@ from rstatus import RStatusClient
 client = RStatusClient("example.com")
 
 # Get the server status (tries Java first, falls back to Bedrock)
-server_data = client.get_server_data(bot=False)
+server_data = client.get_server_data()
 
 if server_data is not None:
     print(server_data.motd.plain)
@@ -55,7 +55,7 @@ else:
 
 ```python
 # Java
-java_data = client.get_java_server_data(bot=False)
+java_data = client.get_java_server_data()
 
 # Bedrock (with no port, or :25565, the default Bedrock port 19132 is used)
 bedrock_data = client.get_bedrock_server_data()
@@ -70,7 +70,7 @@ from rstatus import AsyncRStatusClient
 
 async def main() -> None:
     client = AsyncRStatusClient("example.com")
-    data = await client.get_server_data(bot=False)
+    data = await client.get_server_data()
     print(data)
 
 
@@ -84,7 +84,7 @@ import asyncio
 from rstatus import AsyncRStatusClient
 
 async def status(target: str):
-    return await AsyncRStatusClient(target).get_server_data(bot=False)
+    return await AsyncRStatusClient(target).get_server_data()
 
 async def main() -> None:
     targets = ["a.example.com", "b.example.com", "c.example.com"]
@@ -150,11 +150,17 @@ A Bedrock ping is UDP and cannot go through a SOCKS proxy, so with a proxy set `
 
 `get_bot_response()`, and `get_*_server_data(bot=True)`, connect to a Java server as a player and report what its
 login step says — for example whether it is in premium (online) mode, whitelisted, or vulnerable to BungeeCord IP
-forwarding. This is an **intrusive** query (it opens a login connection, not just a status ping). Use it on servers
-you own or are allowed to test.
+forwarding. This is an **intrusive** query: it opens a login connection, not just a status ping, so the server logs
+a player joining and being turned away. It is off unless you ask for it, and `bot_response` stays empty until you
+do. Use it on servers you own or are allowed to test.
 
 ```python
 client = RStatusClient("example.com")
+data = client.get_java_server_data(bot=True)
+
+if data is not None:
+    print(data.bot_response)
+
 print(client.get_bot_response())            # reads the version from status first
 print(client.get_bot_response(version="1.21.4"))
 ```
@@ -186,8 +192,9 @@ RStatusClient(
 )
 ```
 
-- **`get_server_data(bot: bool = True)`** — the status, trying Java then Bedrock; `None` when both fail.
-- **`get_java_server_data(bot: bool = True)`** — the Java status, or `None`.
+- **`get_server_data(bot: bool = False)`** — the status, trying Java then Bedrock; `None` when both fail.
+  `bot=True` adds the login probe's result as `bot_response`.
+- **`get_java_server_data(bot: bool = False)`** — the Java status, or `None`.
 - **`get_bedrock_server_data()`** — the Bedrock status, or `None`.
 - **`get_bot_response(version=None)`** — the login-probe result (Java only). `version` is a protocol number or a
   version name; `None` reads it from the server's status first.
