@@ -1,3 +1,4 @@
+import logging
 import socket
 from types import SimpleNamespace
 from typing import Optional
@@ -6,7 +7,16 @@ import dns.name
 import dns.resolver
 import pytest
 
-from rstatus._targets import resolve_bedrock_target, resolve_java_target, split_target, Target, validate_proxy
+from rstatus._targets import (
+    _has_visible_handler,
+    enable_debug_logging,
+    resolve_bedrock_target,
+    resolve_java_target,
+    split_target,
+    Target,
+    validate_proxy,
+    validate_timeout,
+)
 from rstatus.exceptions import ResolutionError
 from rstatus.utils.resolver import Resolver
 
@@ -192,3 +202,100 @@ def test_is_domain_rejects_ip_literals() -> None:
     """is_domain is true for a hostname and false for an IP literal."""
     assert Resolver.is_domain('mc.example.com')
     assert not Resolver.is_domain('127.0.0.1')
+
+
+@pytest.mark.parametrize('target', ['[::1]x:30000', '[::1', '[::1]25565'])
+def test_a_broken_bracketed_address_is_refused(target: str) -> None:
+    """
+    Anything after a closing bracket but a port is refused, rather than the port being dropped.
+
+    :param str target: the target to try.
+    """
+    with pytest.raises(ResolutionError):
+        split_target(target)
+
+
+@pytest.mark.parametrize('target', ['', 'not a host', 'bad_ host:25565', '.'])
+def test_a_string_that_is_no_host_is_refused(target: str) -> None:
+    """
+    A target that is neither an address nor a host name is refused before any lookup.
+
+    :param str target: the target to try.
+    """
+    with pytest.raises(ResolutionError):
+        resolve_java_target(target)
+
+    with pytest.raises(ResolutionError):
+        resolve_bedrock_target(target)
+
+
+def test_a_trailing_dot_is_dropped(fake_dns: dict) -> None:
+    """A fully qualified name with its trailing dot resolves and is announced without the dot."""
+    fake_dns['addresses']['play.example.com'] = '1.2.3.4'
+
+    assert resolve_java_target('play.example.com.') == Target('play.example.com', '1.2.3.4', 25565)
+
+
+def test_a_unicode_name_becomes_punycode(fake_dns: dict) -> None:
+    """A non-ASCII name is looked up and announced in punycode, as the vanilla client does."""
+    fake_dns['addresses']['xn--bcher-kva.de'] = '1.2.3.4'
+
+    assert resolve_java_target('bücher.de') == Target('xn--bcher-kva.de', '1.2.3.4', 25565)
+
+
+def test_validate_timeout_accepts_positive_seconds() -> None:
+    """Whole and fractional positive timeouts are accepted."""
+    validate_timeout(5)
+    validate_timeout(0.5)
+
+
+@pytest.mark.parametrize('timeout', [0, -1, float('nan'), float('inf'), True, '5'])
+def test_validate_timeout_refuses_what_cannot_work(timeout: object) -> None:
+    """
+    Zero, negative, NaN, infinite and non-number timeouts are refused.
+
+    :param object timeout: the timeout to try.
+    """
+    with pytest.raises(ValueError):
+        validate_timeout(timeout)  # type: ignore[arg-type]
+
+
+def test_visible_handler_follows_propagation() -> None:
+    """A logger's records count as shown when it, or a parent it propagates to, has a real handler."""
+    parent: logging.Logger = logging.getLogger('rstatus_test_parent')
+    child: logging.Logger = logging.getLogger('rstatus_test_parent.child')
+    parent.propagate = False
+    child.addHandler(logging.NullHandler())
+
+    try:
+        assert not _has_visible_handler(child)
+
+        parent.addHandler(logging.StreamHandler())
+
+        assert _has_visible_handler(child)
+
+        child.propagate = False
+
+        assert not _has_visible_handler(child)
+
+    finally:
+        parent.handlers.clear()
+        child.handlers.clear()
+
+
+def test_debug_logging_adds_no_second_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When the application already shows log records, debug mode adds no handler of its own, so nothing doubles."""
+    logger: logging.Logger = logging.getLogger('rstatus')
+    root_handler: logging.Handler = logging.StreamHandler()
+    monkeypatch.setattr(logger, 'handlers', list(logger.handlers))
+    monkeypatch.setattr(logger, 'level', logger.level)
+    logging.getLogger().addHandler(root_handler)
+
+    try:
+        before: int = len(logger.handlers)
+        enable_debug_logging()
+
+        assert len(logger.handlers) == before
+
+    finally:
+        logging.getLogger().removeHandler(root_handler)

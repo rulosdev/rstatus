@@ -46,6 +46,8 @@ One default changed: the login probe is now opt-in, so code that reads `bot_resp
 - A domain that has both kinds of address resolves to IPv4 first, as the Java client does.
 - Proxy settings are checked when the client is made: an unknown type, or an address without a port, raises
   `ValueError`. With a proxy set, Bedrock queries are skipped, since a UDP ping cannot go through SOCKS.
+- `timeout` accepts a float, such as `0.5`, and covers each step of a query: the connection, and each whole
+  packet.
 - The unused `proxy-async` extra is gone: the async client sends proxied Java queries through the same PySocks code
   in a worker thread.
 
@@ -70,3 +72,26 @@ One default changed: the login probe is now opt-in, so code that reads `bot_resp
 - A proxy setting with a missing address or port connected straight to the server, showing the user's own address,
   and the async client ignored the proxy for status queries altogether.
 - The login probe's IP-forwarding retry could repeat until the attempt limit instead of retrying once.
+- A server that sent its packet a byte at a time held the sync client for as long as it liked, since the timeout
+  applied to each read; now one whole packet must arrive within the timeout, on both clients.
+- Corrupt compressed data raised `zlib.error` out of the client instead of giving `None`.
+- A Bedrock ping to a closed port waited out the whole timeout on the sync client; its UDP socket is now connected,
+  so the refusal comes back at once and stray datagrams from other hosts are ignored.
+- A server that kept the login going with endless Login Plugin Requests held the login probe forever; the probe now
+  has one deadline for the whole login and stops after 32 login packets with no outcome. A "connection throttled"
+  kick is retried once, not up to ten times.
+- With a SOCKS proxy set, the server's name was still looked up on the local DNS, telling it which server was being
+  queried; now the proxy resolves the name. A proxy at an IPv6 address could not be used at all and now works.
+- `motd.plain` took an `&` the server wrote as text for a colour code, so `Q&A Server` came out as `Q Server`; now
+  only `§` codes go, and `plain` is one line with no MiniMessage tags.
+- The CLI printed server text with its control characters, so a MOTD could retitle or clear the terminal; they now
+  print as spaces. It also crashed on a terminal that is not UTF-8, such as a redirected Windows console, and now
+  prints a stand-in for what it cannot show.
+- A status nested thousands of levels deep, or a `translate` key that was not text, could raise `RecursionError`;
+  a status nested deeper than 64 levels is now refused as a protocol error.
+- A timeout of zero, below zero, NaN or infinity failed late, differently on each client; both now raise
+  `ValueError` when the client is made, and the CLI exits 2.
+- Targets: `[::1]x:30000` dropped its port, a name with a trailing dot skipped its SRV record, a non-ASCII name was
+  announced unencoded, and a string such as `not a host` gave no `ResolutionError`. All four are fixed.
+- `debug=True` printed every message twice when the application had already set up logging.
+- A Set Compression with a negative threshold turned compression on; it now turns it off, as the game does.

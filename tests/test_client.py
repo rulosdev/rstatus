@@ -5,6 +5,7 @@ import pytest
 
 import rstatus.client as client_module
 from rstatus import AsyncRStatusClient, RStatusClient
+from rstatus.utils.resolver import Resolver
 
 
 def test_ip_target_sets_address_and_default_port() -> None:
@@ -106,3 +107,40 @@ def test_bedrock_is_skipped_behind_a_proxy(monkeypatch: pytest.MonkeyPatch) -> N
     assert client.get_bedrock_server_data() is None
     assert asyncio.run(async_client.get_bedrock_server_data()) is None
     assert sent == []
+
+
+@pytest.mark.parametrize('timeout', [0, -1, float('nan'), float('inf')])
+def test_both_clients_refuse_a_timeout_that_cannot_work(timeout: float) -> None:
+    """
+    A timeout of zero, below zero, NaN or infinity is refused when the client is made.
+
+    :param float timeout: the timeout to try.
+    """
+    with pytest.raises(ValueError):
+        RStatusClient('127.0.0.1', timeout=timeout)
+
+    with pytest.raises(ValueError):
+        AsyncRStatusClient('127.0.0.1', timeout=timeout)
+
+
+def test_a_proxied_target_is_never_looked_up_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a proxy set, neither client asks the local DNS about the server; the proxy gets the name to resolve."""
+    looked_up: list[str] = []
+
+    def record(domain: str) -> None:
+        """
+        Note a lookup that should not happen.
+
+        :param str domain: the name looked up.
+        """
+        looked_up.append(domain)
+
+    monkeypatch.setattr(Resolver, 'domain_resolver', staticmethod(record))
+    monkeypatch.setattr(Resolver, 'minecraft_srv', staticmethod(record))
+    proxy: dict = {'proxy_type': 'socks5', 'proxy_address': '127.0.0.1', 'proxy_port': 1}
+    client: RStatusClient = RStatusClient('secret.example.org', timeout=0.5, **proxy)
+
+    assert (client.server_host, client.server_address, client.server_port) == ('secret.example.org',
+                                                                               'secret.example.org', 25565)
+    assert asyncio.run(AsyncRStatusClient('secret.example.org', timeout=0.5, **proxy).get_java_server_data()) is None
+    assert looked_up == []

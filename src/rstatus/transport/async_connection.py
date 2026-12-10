@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import logging
 from typing import Optional
 
@@ -17,11 +16,12 @@ class AsyncConnection:
         """
         :param str address: the resolved server address.
         :param int port: the server port.
-        :param float timeout: the per-read timeout in seconds.
+        :param float timeout: how long to wait for the connection, a send, or one whole packet, in seconds.
         """
         self.address: str = address
         self.port: int = port
         self.timeout: float = timeout
+        self.read_timeout: float = timeout
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
         self.compression: CompressionHandler = CompressionHandler()
@@ -34,11 +34,11 @@ class AsyncConnection:
 
     def set_read_timeout(self, seconds: float) -> None:
         """
-        Change how long a read waits before it gives up.
+        Change how long the next whole packet may take to arrive.
 
         :param float seconds: the new timeout, in seconds.
         """
-        self.timeout = seconds
+        self.read_timeout = seconds
 
     async def send(self, data: bytes) -> None:
         """
@@ -48,26 +48,18 @@ class AsyncConnection:
         """
         writer: asyncio.StreamWriter = self._require_writer()
         writer.write(data)
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=self.timeout)
 
     async def read_packet(self) -> bytes:
         """
         Read one whole framed packet, decompressing it when compression is on.
 
+        The whole packet must arrive within the read timeout, so a server that trickles bytes cannot hold the
+        connection open for long.
+
         :return bytes: the packet body.
         """
-        packet_length: int = await self._read_varint()
-        MinecraftPacket.check_packet_length(packet_length)
-
-        try:
-            packet_data: bytes = await asyncio.wait_for(self._require_reader().readexactly(packet_length),
-                                                        timeout=self.timeout)
-
-        except asyncio.IncompleteReadError as ex:
-            raise ConnectionClosedError(f'connection closed with {len(ex.partial)} of {packet_length} bytes read') \
-                from ex
-
-        return MinecraftPacket.read_body(packet_data, self.compression)
+        return await asyncio.wait_for(self._read_whole_packet(), timeout=self.read_timeout)
 
     async def close(self) -> None:
         """Close the connection, ignoring an error raised while it shuts down."""
@@ -76,8 +68,15 @@ class AsyncConnection:
 
         self.writer.close()
 
-        with contextlib.suppress(OSError, asyncio.TimeoutError):
-            await self.writer.wait_closed()
+        try:
+            await asyncio.wait_for(self.writer.wait_closed(), timeout=self.timeout)
+
+        except asyncio.TimeoutError:
+            # A peer that never takes the last bytes must not hold the close open
+            self.writer.transport.abort()
+
+        except OSError:
+            pass
 
         self.reader = None
         self.writer = None
@@ -98,6 +97,24 @@ class AsyncConnection:
         """
         await self.close()
 
+    async def _read_whole_packet(self) -> bytes:
+        """
+        Read one framed packet with no time limit of its own; read_packet puts one around it.
+
+        :return bytes: the packet body.
+        """
+        packet_length: int = await self._read_varint()
+        MinecraftPacket.check_packet_length(packet_length)
+
+        try:
+            packet_data: bytes = await self._require_reader().readexactly(packet_length)
+
+        except asyncio.IncompleteReadError as ex:
+            raise ConnectionClosedError(f'connection closed with {len(ex.partial)} of {packet_length} bytes read') \
+                from ex
+
+        return MinecraftPacket.read_body(packet_data, self.compression)
+
     async def _read_varint(self) -> int:
         """
         Read a VarInt one byte at a time off the stream.
@@ -108,7 +125,7 @@ class AsyncConnection:
 
         while True:
             try:
-                byte: bytes = await asyncio.wait_for(self._require_reader().readexactly(1), timeout=self.timeout)
+                byte: bytes = await self._require_reader().readexactly(1)
 
             except asyncio.IncompleteReadError as ex:
                 raise ConnectionClosedError('connection closed while reading a VarInt') from ex

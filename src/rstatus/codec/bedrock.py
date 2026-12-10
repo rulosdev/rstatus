@@ -58,7 +58,7 @@ def parse_pong(data: bytes, address: str, port: int) -> BedrockServerResponse:
     if len(fields) < 6:
         raise ProtocolError(f'unconnected pong has only {len(fields)} server-id fields, needs at least 6')
 
-    motd: MOTD = MOTD(text=fields[1], original=fields[1], plain=ClearResponse.strip_codes(fields[1]))
+    motd: MOTD = MOTD(text=fields[1], original=fields[1], plain=ClearResponse.to_plain(fields[1]))
     version: Version = Version(text=fields[3], original=fields[3], protocol=_as_int(fields[2]))
     players: Players = Players(online=_as_int(fields[4]), max=_as_int(fields[5]))
     return BedrockServerResponse(

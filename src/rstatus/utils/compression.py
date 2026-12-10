@@ -14,11 +14,11 @@ class CompressionHandler:
 
     def enable_compression(self, threshold: int) -> None:
         """
-        Turn compression on at a threshold the server has set.
+        Turn compression on at a threshold the server has set, or off when the threshold is negative, as vanilla does.
 
-        :param int threshold: the smallest packet, in bytes, that is sent compressed.
+        :param int threshold: the smallest packet, in bytes, that is sent compressed; negative turns compression off.
         """
-        self.compression_enabled = True
+        self.compression_enabled = threshold >= 0
         self.compression_threshold = threshold
 
     @staticmethod
@@ -31,7 +31,12 @@ class CompressionHandler:
         :return bytes: the decompressed data.
         """
         decompressor = zlib.decompressobj()
-        result: bytes = decompressor.decompress(data, max_size)
+
+        try:
+            result: bytes = decompressor.decompress(data, max_size)
+
+        except zlib.error as ex:
+            raise ProtocolError(f'compressed data does not decompress: {ex}') from None
 
         if decompressor.unconsumed_tail:
             raise ProtocolError(f'decompressed data is larger than the {max_size} byte cap')

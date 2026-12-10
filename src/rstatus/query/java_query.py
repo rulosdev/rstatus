@@ -6,7 +6,7 @@ import uuid
 from typing import Optional, Union
 
 from ..codec.java import build_ping_request, build_status_request, is_pong, parse_status, pong_wait
-from ..exceptions import RStatusError
+from ..exceptions import ProtocolError, RStatusError
 from ..models.java_server_data import JavaServerResponse
 from ..packets.base import MinecraftPacket
 from ..packets.handshake import HandshakePacket
@@ -22,6 +22,7 @@ LOGIN_STATE: int = 2
 COOKIE_REQUEST_PROTOCOL: int = 766
 BOT_USERNAME: str = 'Tarima'
 MAX_BOT_ATTEMPTS: int = 10
+MAX_LOGIN_PACKETS: int = 32
 THROTTLE_WAIT_SECONDS: float = 5.5
 TCPSHIELD_PROTOCOL: int = 120
 FALLBACK_LOGIN_MODES: tuple[int, ...] = (
@@ -35,13 +36,13 @@ FALLBACK_LOGIN_MODES: tuple[int, ...] = (
 class SyncJavaQuery:
     """Runs one Java query: the Server List Ping, and the optional login probe that reads a server's login posture."""
 
-    def __init__(self, address: str, port: int, timeout: int, bungeehack: bool = False,
+    def __init__(self, address: str, port: int, timeout: float, bungeehack: bool = False,
                  proxy_type: Optional[str] = None, proxy_address: Optional[str] = None,
                  proxy_port: Optional[int] = None, host: Optional[str] = None) -> None:
         """
         :param str address: the resolved server address.
         :param int port: the server port.
-        :param int timeout: the socket timeout in seconds.
+        :param float timeout: how long to wait for the server at each step, in seconds.
         :param bool bungeehack: whether to send BungeeCord IP-forwarding data in the handshake.
         :param Optional[str] proxy_type: 'socks4' or 'socks5', or None for a direct connection.
         :param Optional[str] proxy_address: the proxy address, when a proxy is used.
@@ -50,7 +51,7 @@ class SyncJavaQuery:
         """
         self.address: str = address
         self.port: int = port
-        self.timeout: int = timeout
+        self.timeout: float = timeout
         self.bungeehack: bool = bungeehack
         self.proxy_type: Optional[str] = proxy_type
         self.proxy_address: Optional[str] = proxy_address
@@ -60,6 +61,7 @@ class SyncJavaQuery:
         self.last_bot_response: str = ''
         self.login_packet_mode: Optional[int] = None
         self.tried_login_modes: list[int] = []
+        self.throttle_retried: bool = False
 
     def status(self, bot: bool = False) -> Optional[JavaServerResponse]:
         """
@@ -206,9 +208,10 @@ class SyncJavaQuery:
             self.bot_attempts += 1
             return self.bot_response(version=protocol)
 
-        if 'connection throttled! please wait before reconnecting' in lowered:
-            _log.debug('connection throttled, retrying in %.1f seconds', THROTTLE_WAIT_SECONDS)
+        if 'connection throttled! please wait before reconnecting' in lowered and not self.throttle_retried:
+            _log.debug('connection throttled, retrying once in %.1f seconds', THROTTLE_WAIT_SECONDS)
             time.sleep(THROTTLE_WAIT_SECONDS)
+            self.throttle_retried = True
             self.bot_attempts += 1
             return self.bot_response(version=protocol)
 
@@ -216,13 +219,22 @@ class SyncJavaQuery:
 
     def _handle_login_response(self, conn: SyncConnection, protocol: int) -> str:
         """
-        Read packets until the server's login step gives an outcome.
+        Read packets until the server's login step gives an outcome, within the timeout and a few dozen packets, so a
+        server that keeps the login going forever cannot hold the probe.
 
         :param SyncConnection conn: the open connection.
         :param int protocol: the protocol the login uses.
         :return str: the login outcome.
         """
-        while True:
+        deadline: float = time.monotonic() + self.timeout
+
+        for _ in range(MAX_LOGIN_PACKETS):
+            remaining: float = deadline - time.monotonic()
+
+            if remaining <= 0:
+                raise TimeoutError(f'the login did not finish within {self.timeout} seconds')
+
+            conn.set_read_timeout(remaining)
             packet: bytes = conn.read_packet()
             packet_id, index = MinecraftPacket.read_varint_from_data(packet)
 
@@ -238,7 +250,7 @@ class SyncJavaQuery:
             if packet_id == 0x03:
                 threshold, _ = MinecraftPacket.read_varint_from_data(packet[index:])
                 conn.compression.enable_compression(threshold)
-                _log.debug('compression enabled at threshold %s', threshold)
+                _log.debug('compression threshold set to %s', threshold)
 
             elif packet_id == 0x04:
                 self._answer_login_plugin_request(conn, packet[index:])
@@ -248,6 +260,8 @@ class SyncJavaQuery:
 
             else:
                 return 'Connection failed - Unknown packet id'
+
+        raise ProtocolError(f'the login sent more than {MAX_LOGIN_PACKETS} packets without an outcome')
 
     def _read_disconnect(self, data: bytes) -> str:
         """

@@ -1,7 +1,15 @@
 import logging
 from typing import Optional, Union
 
-from ._targets import enable_debug_logging, resolve_bedrock_target, resolve_java_target, Target, validate_proxy
+from ._targets import (
+    enable_debug_logging,
+    proxied_java_target,
+    resolve_bedrock_target,
+    resolve_java_target,
+    Target,
+    validate_proxy,
+    validate_timeout,
+)
 from .exceptions import ResolutionError
 from .models.bedrock_server_data import BedrockServerResponse
 from .models.java_server_data import JavaServerResponse
@@ -14,20 +22,21 @@ _log = logging.getLogger('rstatus')
 class RStatusClient:
     """The main client: resolves a target once, then queries it as a Java or a Bedrock server."""
 
-    def __init__(self, target: str, timeout: int = 5, bungeehack: bool = False, proxy_type: Optional[str] = None,
+    def __init__(self, target: str, timeout: float = 5, bungeehack: bool = False, proxy_type: Optional[str] = None,
                  proxy_address: Optional[str] = None, proxy_port: Optional[int] = None, debug: bool = False) -> None:
         """
         :param str target: the server, as a domain or an IP, with an optional ':port'.
-        :param int timeout: the socket timeout in seconds.
+        :param float timeout: how long to wait for the server at each step, in seconds.
         :param bool bungeehack: whether the login probe sends BungeeCord IP-forwarding data.
         :param Optional[str] proxy_type: 'socks4' or 'socks5' to tunnel Java queries, or None for a direct connection.
         :param Optional[str] proxy_address: the proxy address, when a proxy is used.
         :param Optional[int] proxy_port: the proxy port, when a proxy is used.
         :param bool debug: whether to log what the client does at DEBUG level.
         """
+        validate_timeout(timeout)
         validate_proxy(proxy_type, proxy_address, proxy_port)
         self.target: str = target
-        self.timeout: int = timeout
+        self.timeout: float = timeout
         self.bungeehack: bool = bungeehack
         self.proxy_type: Optional[str] = proxy_type
         self.proxy_address: Optional[str] = proxy_address
@@ -37,7 +46,8 @@ class RStatusClient:
         if debug:
             enable_debug_logging()
 
-        java_target: Target = resolve_java_target(target)
+        # Through a proxy the proxy resolves the name, so nothing is looked up here
+        java_target: Target = proxied_java_target(target) if proxy_type is not None else resolve_java_target(target)
         self.server_host: str = java_target.host
         self.server_address: str = java_target.address
         self.server_port: int = java_target.port

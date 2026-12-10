@@ -13,15 +13,15 @@ _log = logging.getLogger('rstatus')
 class SyncBedrockQuery:
     """Runs one Bedrock query: a RakNet Unconnected Ping, and the parse of the Unconnected Pong that answers it."""
 
-    def __init__(self, address: str, port: int, timeout: int) -> None:
+    def __init__(self, address: str, port: int, timeout: float) -> None:
         """
         :param str address: the resolved server address.
         :param int port: the Bedrock server port.
-        :param int timeout: the socket timeout in seconds.
+        :param float timeout: how long to wait for the server at each step, in seconds.
         """
         self.address: str = address
         self.port: int = port
-        self.timeout: int = timeout
+        self.timeout: float = timeout
 
     def status(self) -> Optional[BedrockServerResponse]:
         """

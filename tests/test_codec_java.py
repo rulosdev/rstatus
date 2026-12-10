@@ -180,3 +180,21 @@ def test_pong_wait_stays_between_a_second_and_the_timeout() -> None:
     assert pong_wait(5, 0.1) == 1.0
     assert pong_wait(5, 1.5) == 3.0
     assert pong_wait(2, 1.5) == 2.0
+
+
+def test_parse_status_refuses_absurd_nesting() -> None:
+    """A status nested far deeper than any real one is refused, so nothing downstream recurses that deep."""
+    nested: object = 'x'
+
+    for _ in range(100):
+        nested = [nested]
+
+    with pytest.raises(ProtocolError):
+        parse_status(_status_payload({'description': {'text': '', 'extra': nested}}), '1.2.3.4', 25565)
+
+
+def test_motd_plain_keeps_ampersands_in_the_text() -> None:
+    """An ampersand the server wrote as text stays in plain; only section-sign codes go."""
+    data = parse_status(_status_payload({'description': '§6Q&A §lServer\n  Rock&Roll'}), '1.2.3.4', 25565)
+
+    assert data.motd.plain == 'Q&A Server Rock&Roll'

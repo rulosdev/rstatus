@@ -262,7 +262,7 @@ class MinecraftPacket:
             for item in chat_data['extra']:
                 text += MinecraftPacket._flatten_chat(item, depth + 1)
 
-        if 'translate' in chat_data:
+        if isinstance(chat_data.get('translate'), str):
             arguments: object = chat_data.get('with', [])
             parts: list[str] = []
 

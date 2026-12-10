@@ -120,7 +120,8 @@ and `--proxy socks5://HOST:PORT` sends Java queries through a proxy. The exit co
 
 - **`motd.original`**: the MOTD with its colours and formatting as legacy `§` codes, line breaks kept.
 - **`motd.text`**: the same on one line, with MiniMessage tags turned into `&` codes.
-- **`motd.plain`**: the MOTD with no codes at all, ready to show as text.
+- **`motd.plain`**: the MOTD as plain text on one line, with no `§` codes or tags; an `&` the server wrote as text,
+  as in `Q&A`, stays.
 - **`version.protocol`** and **`version.version_name`**: the protocol the server will speak with an up-to-date
   client, and its version name when it is a known release. Proxies such as Velocity report the newest version they
   support.
@@ -133,7 +134,8 @@ A Java target is resolved the way the vanilla client resolves it: a domain with 
 `_minecraft._tcp` SRV record to the host and port it names, and that host name is announced in the handshake.
 Proxies use that name to pick the server that answers, so querying by name gives the same answer players see. The
 resolved values are on the client as `server_host`, `server_address` and `server_port`. A Bedrock target ignores
-SRV records and uses port 19132 unless you give another.
+SRV records and uses port 19132 unless you give another. A name with a trailing dot is read without it, and a
+non-ASCII name is sent as punycode (`bücher.de` becomes `xn--bcher-kva.de`), as the game does.
 
 ### Proxies
 
@@ -143,6 +145,8 @@ client = RStatusClient("example.com", proxy_type="socks5", proxy_address="127.0.
 
 Java queries, status and login probe alike, go through the proxy on both clients. A proxy setting that is unknown
 or incomplete raises `ValueError` when you make the client, rather than quietly connecting straight to the server.
+Nothing is looked up on your own DNS either: the proxy resolves the name, IPv4 or IPv6 proxies alike. That also means
+SRV records are not followed through a proxy, so give the port when the server is not on 25565.
 A Bedrock ping is UDP and cannot go through a SOCKS proxy, so with a proxy set `get_bedrock_server_data()` returns
 `None` instead of sending it from your own address.
 
@@ -183,7 +187,7 @@ Same constructor and methods; the async methods are awaitable.
 ```python
 RStatusClient(
     target: str,
-    timeout: int = 5,
+    timeout: float = 5,                 # seconds, for each step of a query
     bungeehack: bool = False,
     proxy_type: Optional[str] = None,     # "socks4" or "socks5"
     proxy_address: Optional[str] = None,
@@ -207,7 +211,8 @@ All raised errors subclass `rstatus.RStatusError`: `ResolutionError` (a target t
 `ConnectionClosedError` (the connection dropped mid-packet) and `ProtocolError` (bytes that do not read as the
 protocol expects). Queries return `None` on a failed lookup rather than raising, so you usually only see
 `ResolutionError`, raised from the constructor (or the async client's first query) when a domain cannot be
-resolved, and `ValueError` for a proxy setting that cannot work.
+resolved or a target that is not a host name at all, and `ValueError` for a timeout or a proxy setting that cannot
+work.
 
 ## Contributing
 

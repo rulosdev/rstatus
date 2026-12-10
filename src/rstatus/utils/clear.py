@@ -26,7 +26,8 @@ MINI_MESSAGE_CODES: dict[str, str] = {
 }
 
 _WHITESPACE = re.compile(r' +')
-_FORMAT_CODE = re.compile(r'[§&][0-9a-fk-orx]', re.IGNORECASE)
+_SECTION_CODE = re.compile(r'§[0-9a-fk-orx]', re.IGNORECASE)
+_ANY_CODE = re.compile(r'[§&][0-9a-fk-orx]', re.IGNORECASE)
 
 
 class ClearResponse:
@@ -58,11 +59,29 @@ class ClearResponse:
         return message.replace('<newline>', '\n')
 
     @staticmethod
-    def strip_codes(message: str) -> str:
+    def strip_codes(message: str, ampersand: bool = False) -> str:
         """
-        Remove every '§' and '&' colour and formatting code, leaving the bare text.
+        Remove '§' colour and formatting codes, and '&' ones as well when asked.
+
+        Servers write their codes with '§', so '&' is ordinary text in what they send ('Q&A'); only text this library
+        writes itself, such as a bot_response label, uses '&' codes.
 
         :param str message: a message that may hold colour codes.
-        :return str: the message with no codes.
+        :param bool ampersand: whether '&' codes are removed too.
+        :return str: the message with those codes removed.
         """
-        return _FORMAT_CODE.sub('', message)
+        return (_ANY_CODE if ampersand else _SECTION_CODE).sub('', message)
+
+    @staticmethod
+    def to_plain(message: str) -> str:
+        """
+        Turn text a server sent into plain text on one line: no codes, no MiniMessage tags, single spaces.
+
+        :param str message: the text as the server sent it.
+        :return str: the plain text.
+        """
+        for tag in MINI_MESSAGE_CODES:
+            message = message.replace(tag, '')
+
+        message = ClearResponse.strip_codes(message.replace('<newline>', ' '))
+        return _WHITESPACE.sub(' ', message.replace('\n', ' ')).strip()

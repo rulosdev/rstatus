@@ -1,4 +1,5 @@
 import logging
+import math
 from dataclasses import dataclass
 from typing import Optional
 
@@ -29,10 +30,10 @@ def split_target(target: str) -> tuple[str, Optional[int]]:
     if target.startswith('['):
         host, closed, rest = target[1:].partition(']')
 
-        if closed and rest.startswith(':'):
-            return host, _parse_port(rest[1:], target)
+        if not closed or (rest and not rest.startswith(':')):
+            raise ResolutionError(f'invalid bracketed address in target: {target!r}')
 
-        return host, None
+        return host, _parse_port(rest[1:], target) if rest else None
 
     if target.count(':') == 1:
         host, _, port = target.partition(':')
@@ -48,9 +49,10 @@ def resolve_java_target(target: str) -> Target:
     :param str target: the server, as a domain or an IP, with an optional ':port'.
     :return Target: the host to announce, the address to connect to and the port.
     """
-    host, port = split_target(target)
+    written, port = split_target(target)
+    host: str = _normalise_host(written)
 
-    if not Resolver.is_domain(host):
+    if Resolver.is_ip(host):
         return Target(host, host, port if port is not None else DEFAULT_JAVA_PORT)
 
     # With no port given, an SRV record says which host and port really serve the domain
@@ -63,6 +65,20 @@ def resolve_java_target(target: str) -> Target:
     return Target(host, _resolve_address(host), port if port is not None else DEFAULT_JAVA_PORT)
 
 
+def proxied_java_target(target: str) -> Target:
+    """
+    Read a target for a Java query through a SOCKS proxy without looking anything up here: the proxy resolves the
+    name, so the local DNS resolver never learns which server was queried. An SRV record is a DNS lookup too, so it is
+    not followed; give the port when the server needs one.
+
+    :param str target: the server, as a domain or an IP, with an optional ':port'.
+    :return Target: the host to announce, which is also the name the proxy connects to, and the port.
+    """
+    written, port = split_target(target)
+    host: str = _normalise_host(written)
+    return Target(host, host, port if port is not None else DEFAULT_JAVA_PORT)
+
+
 def resolve_bedrock_target(target: str) -> Target:
     """
     Resolve a target for a Bedrock query: Bedrock has no SRV records, and a missing or Java port means 19132.
@@ -70,10 +86,11 @@ def resolve_bedrock_target(target: str) -> Target:
     :param str target: the server, as a domain or an IP, with an optional ':port'.
     :return Target: the host, the address to send to and the port.
     """
-    host, port = split_target(target)
+    written, port = split_target(target)
+    host: str = _normalise_host(written)
     bedrock_port: int = DEFAULT_BEDROCK_PORT if port is None or port == DEFAULT_JAVA_PORT else port
 
-    if not Resolver.is_domain(host):
+    if Resolver.is_ip(host):
         return Target(host, host, bedrock_port)
 
     return Target(host, _resolve_address(host), bedrock_port)
@@ -103,17 +120,75 @@ def validate_proxy(proxy_type: Optional[str], proxy_address: Optional[str], prox
         raise ValueError(f'proxy_port out of range: {proxy_port}')
 
 
+def validate_timeout(timeout: float) -> None:
+    """
+    Refuse a timeout that cannot work: zero, negative, not a number or infinite.
+
+    :param float timeout: the timeout, in seconds.
+    """
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ValueError(f'timeout must be a number of seconds, not {timeout!r}')
+
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f'timeout must be a positive number of seconds, not {timeout!r}')
+
+
 def enable_debug_logging() -> None:
-    """Raise the rstatus logger to DEBUG and add a stream handler when the application has set up none."""
+    """Raise the rstatus logger to DEBUG, adding a stream handler only when nothing would show its records yet."""
     logger: logging.Logger = logging.getLogger('rstatus')
     logger.setLevel(logging.DEBUG)
 
-    if any(not isinstance(handler, logging.NullHandler) for handler in logger.handlers):
+    if _has_visible_handler(logger):
         return
 
     handler: logging.StreamHandler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter('[rstatus] %(message)s'))
     logger.addHandler(handler)
+
+
+def _has_visible_handler(logger: logging.Logger) -> bool:
+    """
+    Say whether a logger's records already reach a real handler, on it or on a parent it propagates to.
+
+    :param logging.Logger logger: the logger.
+    :return bool: True when some handler other than a NullHandler would show its records.
+    """
+    current: Optional[logging.Logger] = logger
+
+    while current is not None:
+        if any(not isinstance(handler, logging.NullHandler) for handler in current.handlers):
+            return True
+
+        if not current.propagate:
+            return False
+
+        current = current.parent
+
+    return False
+
+
+def _normalise_host(written: str) -> str:
+    """
+    Turn a host as typed into the form the vanilla client uses: no trailing dot, and punycode for a non-ASCII name.
+
+    :param str written: the host as typed.
+    :return str: the host to resolve and announce.
+    """
+    host: str = written[:-1] if written.endswith('.') else written
+
+    if Resolver.is_ip(host):
+        return host
+
+    try:
+        host = host.encode('idna').decode('ascii')
+
+    except UnicodeError:
+        raise ResolutionError(f'invalid host name in target: {written!r}') from None
+
+    if not Resolver.is_domain(host):
+        raise ResolutionError(f'invalid host name in target: {written!r}')
+
+    return host
 
 
 def _resolve_address(host: str) -> str:

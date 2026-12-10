@@ -1,7 +1,9 @@
 import argparse
+import codecs
 import dataclasses
 import json
 import logging
+import re
 import sys
 from typing import Optional, Union
 
@@ -17,6 +19,7 @@ EXIT_ONLINE: int = 0
 EXIT_NO_ANSWER: int = 1
 EXIT_BAD_INPUT: int = 2
 LABEL_WIDTH: int = 9
+_CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 ServerData = Union[JavaServerResponse, BedrockServerResponse]
 
@@ -29,6 +32,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     :return int: 0 when the server answered, 1 when it did not, 2 when the target or an option is wrong.
     """
     args: argparse.Namespace = _parser().parse_args(argv)
+
+    # A terminal that cannot show a character gets a replacement mark instead of a crash
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure: object = getattr(stream, 'reconfigure', None)
+
+        if callable(reconfigure):
+            reconfigure(errors='replace')
+
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.WARNING, format='[rstatus] %(message)s')
 
     try:
@@ -48,7 +59,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.json:
         document: dict = {'edition': _edition_of(data), **dataclasses.asdict(data)}
-        print(json.dumps(document, ensure_ascii=False, indent=2))
+        print(json.dumps(document, ensure_ascii=not _writes_utf8(), indent=2))
 
     else:
         print(_describe(args.target, data))
@@ -70,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument('target', help="the server, as a domain or an IP, with an optional ':port'")
     parser.add_argument('-e', '--edition', choices=('auto', 'java', 'bedrock'), default='auto',
                         help='which kind of server to query (default: auto, Java first and then Bedrock)')
-    parser.add_argument('-t', '--timeout', type=int, default=5, metavar='SECONDS',
+    parser.add_argument('-t', '--timeout', type=float, default=5, metavar='SECONDS',
                         help='how long to wait for the server (default: 5)')
     parser.add_argument('--json', action='store_true', help='print everything the server answered, as JSON')
     parser.add_argument('--proxy', metavar='TYPE://HOST:PORT',
@@ -133,7 +144,7 @@ def _describe(target: str, data: ServerData) -> str:
     rows.append(('MOTD', '\n'.join(line for line in motd_lines if line) or '-'))
 
     if isinstance(data, JavaServerResponse):
-        name: str = ClearResponse.strip_codes(data.version.text)
+        name: str = ClearResponse.strip_codes(data.version.original)
         known: str = f'{data.version.version_name}, ' if data.version.version_name else ''
         rows.append(('Version', f'{name} ({known}protocol {data.version.protocol})'))
         rows.append(('Players', f'{data.players.online} / {data.players.max}'))
@@ -154,7 +165,7 @@ def _describe(target: str, data: ServerData) -> str:
     rows.append(('Ping', f'{data.ping} ms'))
 
     if isinstance(data, JavaServerResponse) and data.bot_response:
-        rows.append(('Login', ClearResponse.strip_codes(data.bot_response)))
+        rows.append(('Login', ClearResponse.strip_codes(data.bot_response, ampersand=True)))
 
     lines: list[str] = [f'{target} ({_edition_of(data).capitalize()})']
 
@@ -162,10 +173,34 @@ def _describe(target: str, data: ServerData) -> str:
     indent: str = '\n' + ' ' * (LABEL_WIDTH + 2)
 
     for label, value in rows:
-        shown: str = value.replace('\n', indent)
+        shown: str = indent.join(_printable(line) for line in value.split('\n'))
         lines.append(f'  {label:<{LABEL_WIDTH}}{shown}')
 
     return '\n'.join(lines)
+
+
+def _printable(text: str) -> str:
+    """
+    Make server text safe to print: control characters, which could move the cursor or retitle the terminal, become
+    spaces.
+
+    :param str text: one line of text from the server.
+    :return str: the line with no control characters.
+    """
+    return _CONTROL.sub(' ', text)
+
+
+def _writes_utf8() -> bool:
+    """
+    Say whether standard output is UTF-8, so JSON can carry any character as it is.
+
+    :return bool: True when standard output encodes UTF-8.
+    """
+    try:
+        return codecs.lookup(getattr(sys.stdout, 'encoding', None) or 'ascii').name == 'utf-8'
+
+    except LookupError:
+        return False
 
 
 def _edition_of(data: ServerData) -> str:

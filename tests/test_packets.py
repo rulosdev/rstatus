@@ -179,3 +179,8 @@ def test_login_start_one_flag_is_the_name_and_a_false_flag() -> None:
     packet: LoginStartPacket = LoginStartPacket('Tarima', LoginStartPacket.NAME_ONE_FLAG)
 
     assert packet.data == MinecraftPacket.encode_string_varint('Tarima') + b'\x00'
+
+
+def test_parse_chat_ignores_a_translate_that_is_not_text() -> None:
+    """A translate key that is not a string is left out instead of being turned into text."""
+    assert MinecraftPacket.parse_chat({'text': 'a', 'translate': [[1]]}) == 'a'

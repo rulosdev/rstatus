@@ -3,7 +3,15 @@ import logging
 import time
 from typing import Optional, Union
 
-from ._targets import enable_debug_logging, resolve_bedrock_target, resolve_java_target, Target, validate_proxy
+from ._targets import (
+    enable_debug_logging,
+    proxied_java_target,
+    resolve_bedrock_target,
+    resolve_java_target,
+    Target,
+    validate_proxy,
+    validate_timeout,
+)
 from .codec.bedrock import build_unconnected_ping, parse_pong
 from .codec.java import build_ping_request, build_status_request, is_pong, parse_status, pong_wait
 from .exceptions import ResolutionError, RStatusError
@@ -25,20 +33,21 @@ class AsyncRStatusClient:
     worker thread, so the probe's retry logic and the proxy support each live in one place.
     """
 
-    def __init__(self, target: str, timeout: int = 5, bungeehack: bool = False, proxy_type: Optional[str] = None,
+    def __init__(self, target: str, timeout: float = 5, bungeehack: bool = False, proxy_type: Optional[str] = None,
                  proxy_address: Optional[str] = None, proxy_port: Optional[int] = None, debug: bool = False) -> None:
         """
         :param str target: the server, as a domain or an IP, with an optional ':port'.
-        :param int timeout: the socket timeout in seconds.
+        :param float timeout: how long to wait for the server at each step, in seconds.
         :param bool bungeehack: whether the login probe sends BungeeCord IP-forwarding data.
         :param Optional[str] proxy_type: 'socks4' or 'socks5' to tunnel Java queries, or None for a direct connection.
         :param Optional[str] proxy_address: the proxy address, when a proxy is used.
         :param Optional[int] proxy_port: the proxy port, when a proxy is used.
         :param bool debug: whether to log what the client does at DEBUG level.
         """
+        validate_timeout(timeout)
         validate_proxy(proxy_type, proxy_address, proxy_port)
         self.target: str = target
-        self.timeout: int = timeout
+        self.timeout: float = timeout
         self.bungeehack: bool = bungeehack
         self.proxy_type: Optional[str] = proxy_type
         self.proxy_address: Optional[str] = proxy_address
@@ -180,12 +189,18 @@ class AsyncRStatusClient:
 
     async def _resolved(self) -> Target:
         """
-        Resolve the Java target once, off the event loop, and remember the result.
+        Resolve the Java target once, off the event loop, and remember the result; through a proxy nothing is looked
+        up here, since the proxy resolves the name.
 
         :return Target: the host to announce, the address and the port.
         """
         if self._java_target is None:
-            self._java_target = await asyncio.to_thread(resolve_java_target, self.target)
+            if self.proxy_type is not None:
+                self._java_target = proxied_java_target(self.target)
+
+            else:
+                self._java_target = await asyncio.to_thread(resolve_java_target, self.target)
+
             self.server_host = self._java_target.host
             self.server_address = self._java_target.address
             self.server_port = self._java_target.port

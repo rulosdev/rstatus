@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rstatus"
-version = "1.0.0"
+dynamic = ["version"]
 authors = [
   { name = "Pedro Agustin Vega", email = "pedroagustinvega@proton.me" },
 ]
@@ -18,12 +18,16 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Framework :: AsyncIO",
     "Topic :: Games/Entertainment",
     "Topic :: Internet",
     "Typing :: Typed",
@@ -48,6 +52,9 @@ Homepage = "https://github.com/rulosdev/rstatus"
 Repository = "https://github.com/rulosdev/rstatus"
 Issues = "https://github.com/rulosdev/rstatus/issues"
 Changelog = "https://github.com/rulosdev/rstatus/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "rstatus.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -12,6 +12,7 @@ from ..utils.clear import ClearResponse
 _log = logging.getLogger('rstatus')
 
 STATUS_STATE: int = 1
+MAX_JSON_DEPTH: int = 64
 STATUS_PACKET_ID: int = 0x00
 PING_PACKET_ID: int = 0x01
 LEGACY_COLORS: dict[str, str] = {
@@ -137,6 +138,9 @@ def parse_status(payload: bytes, address: str, port: int) -> JavaServerResponse:
     if not isinstance(raw, dict):
         raise ProtocolError('status response is not a JSON object')
 
+    if _nesting_exceeds(raw, MAX_JSON_DEPTH):
+        raise ProtocolError(f'status response is nested deeper than {MAX_JSON_DEPTH} levels')
+
     _log.debug('status response from %s:%s parsed', address, port)
     return JavaServerResponse(
         ip_address=address,
@@ -199,7 +203,7 @@ def _walk_component(component: object, inherited: _Style, last: list, pieces: li
     style: _Style = _own_style(component, inherited)
     _emit(MinecraftPacket.parse_chat(component.get('text', '')), style, last, pieces)
 
-    if 'translate' in component:
+    if isinstance(component.get('translate'), str):
         _emit(MinecraftPacket.parse_chat({'translate': component['translate'], 'with': component.get('with', [])}),
               style, last, pieces)
 
@@ -289,8 +293,7 @@ def _read_motd(raw: dict) -> MOTD:
     :return MOTD: the cleaned MOTD, the original text and the MOTD with no codes at all.
     """
     original: str = to_legacy_text(raw.get('description', ''))
-    text: str = ClearResponse.clear_response(original)
-    return MOTD(text=text, original=original, plain=ClearResponse.strip_codes(text))
+    return MOTD(text=ClearResponse.clear_response(original), original=original, plain=ClearResponse.to_plain(original))
 
 
 def _read_version(raw: dict) -> Version:
@@ -338,6 +341,31 @@ def _read_mod_info(raw: dict) -> ModInfo:
     """
     block: dict = _as_dict(raw.get('modinfo'))
     return ModInfo(type=_as_str(block.get('type')), mod_list=_as_list(block.get('modList')))
+
+
+def _nesting_exceeds(value: object, limit: int) -> bool:
+    """
+    Say whether decoded JSON is nested deeper than a limit, walking it without recursion.
+
+    :param object value: the decoded JSON.
+    :param int limit: the most levels of objects and arrays allowed.
+    :return bool: True when some part lies deeper than the limit.
+    """
+    pending: list[tuple[object, int]] = [(value, 1)]
+
+    while pending:
+        current, depth = pending.pop()
+
+        if depth > limit:
+            return True
+
+        if isinstance(current, dict):
+            pending.extend((child, depth + 1) for child in current.values() if isinstance(child, (dict, list)))
+
+        elif isinstance(current, list):
+            pending.extend((child, depth + 1) for child in current if isinstance(child, (dict, list)))
+
+    return False
 
 
 def _as_dict(value: object) -> dict:
