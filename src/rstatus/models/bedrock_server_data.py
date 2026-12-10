@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -32,4 +32,4 @@ class BedrockServerResponse:
     brand: str
     map: str
     ping: int
-    raw_response: dict
+    raw_response: list = field(default_factory=list)

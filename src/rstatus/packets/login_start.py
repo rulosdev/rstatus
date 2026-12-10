@@ -1,24 +1,24 @@
-import struct
 import uuid
-from typing import Optional
 
 from .base import MinecraftPacket
 
 
 class LoginStartPacket(MinecraftPacket):
-    """Login Start packet sent during the login process."""
+    """The Login Start packet, in one of several shapes different protocol versions expect."""
 
-    def __init__(self, username: str, login_packet_mode: int, debug: bool):
+    def __init__(self, username: str, login_packet_mode: int) -> None:
+        """
+        :param str username: the username to log in with.
+        :param int login_packet_mode: which shape of the packet to build (0 through 4).
+        """
         super().__init__()
-        if debug:
-            print(f'[?] Login packet mode: {login_packet_mode}')
 
         if login_packet_mode == 0:
             self.data += self.encode_string_varint(username)
-            
+
         if login_packet_mode == 1:
             self.data += b'\x00'
-            
+
         if login_packet_mode == 2:
             self.data += self.encode_string_varint(username)
             self.data += b'\x00'
@@ -26,7 +26,7 @@ class LoginStartPacket(MinecraftPacket):
 
         if login_packet_mode == 3:
             self.data += self.encode_string_varint(username)
-            player_uuid = uuid.uuid3(uuid.NAMESPACE_DNS, username)
+            player_uuid: uuid.UUID = uuid.uuid3(uuid.NAMESPACE_DNS, username)
             self.data += MinecraftPacket.write_uuid(player_uuid)
 
         if login_packet_mode == 4:

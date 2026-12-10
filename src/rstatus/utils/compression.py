@@ -1,36 +1,49 @@
 import zlib
 
+from ..exceptions import ProtocolError
+
+MAX_DECOMPRESSED_BYTES: int = 8 * 1024 * 1024
+
 
 class CompressionHandler:
-    def __init__(self):
-        self.compression_enabled = False
-        self.compression_threshold = -1  # -1 means that the compression is disabled
+    """Holds whether packet compression is on and does the zlib work when it is."""
+
+    def __init__(self) -> None:
+        self.compression_enabled: bool = False
+        self.compression_threshold: int = -1
 
     def enable_compression(self, threshold: int) -> None:
         """
-        Enable compression with the specified threshold.
+        Turn compression on at a threshold the server has set.
 
-        :param threshold: The threshold to enable compression.
+        :param int threshold: the smallest packet, in bytes, that is sent compressed.
         """
         self.compression_enabled = True
         self.compression_threshold = threshold
 
     @staticmethod
-    def decompress(data: bytes) -> bytes:
+    def decompress(data: bytes, max_size: int = MAX_DECOMPRESSED_BYTES) -> bytes:
         """
-        Decompress data using zlib.
+        Decompress zlib data, refusing to grow past a cap so a malicious packet cannot exhaust memory.
 
-        :param data: The data to decompress.
-        :return bytes: The decompressed data.
+        :param bytes data: the compressed data.
+        :param int max_size: the most bytes the result may hold.
+        :return bytes: the decompressed data.
         """
-        return zlib.decompress(data)
+        decompressor = zlib.decompressobj()
+        result: bytes = decompressor.decompress(data, max_size)
+
+        if decompressor.unconsumed_tail:
+            raise ProtocolError(f'decompressed data is larger than the {max_size} byte cap')
+
+        return result
 
     @staticmethod
     def compress(data: bytes) -> bytes:
         """
-        Compress data using zlib.
+        Compress data with zlib.
 
-        :param data: The data to compress.
-        :return bytes: The compressed data.
+        :param bytes data: the data to compress.
+        :return bytes: the compressed data.
         """
         return zlib.compress(data)

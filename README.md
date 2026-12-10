@@ -1,125 +1,152 @@
 # RStatus
 
-**RStatus** is a Python library designed to query Minecraft server data, supporting both Java and Bedrock servers. It provides a unified API to retrieve server information, including server status, player counts, MOTD, version details, and more. The library also features DNS resolution and proxy support, making it easy to handle both domain names and direct IP addresses.
+**RStatus** is a typed Python library for querying Minecraft server data, for both **Java** and **Bedrock**
+servers. It gives you a small, unified API to read a server's status: MOTD, player counts, version and protocol,
+favicon, mod info and ping. It resolves domains (with Minecraft SRV records), supports SOCKS proxies, and ships
+both a synchronous client and an `asyncio` client for querying many servers at once.
 
 ## Features
 
-- **Unified API:** Retrieve data from both Java and Bedrock servers.
-- **Automatic DNS Resolution:** Resolve domain names to IP addresses with custom port detection.
-- **Proxy Support:** Connect via SOCKS4/5 proxies for enhanced network flexibility.
-- **Bot Response:** Get the server's bot response (Java only) to retrieve additional status details.
-- **Customizable Settings:** Configure timeouts, enable BungeeCord compatibility, and debug mode for troubleshooting.
+- **Java and Bedrock** behind one API, with a Java-first fallback.
+- **Synchronous and async clients** with the same methods (`RStatusClient`, `AsyncRStatusClient`).
+- **Automatic DNS resolution**, including Minecraft `_minecraft._tcp` SRV records and IPv6.
+- **SOCKS4/5 proxy support** for Java queries.
+- **Up-to-date protocol table**, through the latest Java Edition release.
+- **Fully typed** and shipped with a `py.typed` marker, so your editor and type checker see the types.
+- **Login probe** (Java only, opt-in): reads what a server's login step reveals about its security posture
+  (premium mode, whitelist, BungeeCord IP forwarding, and so on).
 
 ## Installation
-
-Install **RStatus** using pip:
 
 ```bash
 pip install rstatus
 ```
 
-> **Note:** RStatus depends on external libraries [PySocks](https://pypi.org/project/PySocks/) and [dnspython](https://pypi.org/project/dnspython/). These will be installed automatically.
+> RStatus depends on [PySocks](https://pypi.org/project/PySocks/) and
+> [dnspython](https://pypi.org/project/dnspython/); both install automatically. For a SOCKS proxy on the async
+> client, install the extra: `pip install "rstatus[proxy-async]"`.
 
 ## Usage
-
-Below is a basic example of how to use **RStatus** to query a Minecraft server:
 
 ```python
 from rstatus import RStatusClient
 
-# Create a client instance for the target server (domain or IP:port)
-client = RStatusClient("example.com:25565", debug=True)
+# Create a client for the target server (domain or IP, with an optional :port)
+client = RStatusClient("example.com:25565")
 
 # Get the server status (tries Java first, falls back to Bedrock)
-server_data = client.get_server_data(bot=True)
+server_data = client.get_server_data(bot=False)
 
-if server_data:
-    print("Server Data:", server_data)
+if server_data is not None:
+    print(server_data.motd.text)
+    print(server_data.version.text, server_data.version.protocol)
+    print(server_data.players.online, "/", server_data.players.max)
+    print(server_data.ping, "ms")
 else:
     print("Failed to retrieve server data.")
 ```
 
-### Querying Specific Server Types
+### Querying a specific server type
 
-- **Java Server Data**
+```python
+# Java
+java_data = client.get_java_server_data(bot=False)
 
-  To query data specifically from a Java server, use:
+# Bedrock (a :25565 target is switched to the default Bedrock port 19132 automatically)
+bedrock_data = client.get_bedrock_server_data()
+```
 
-  ```python
-  java_data = client.get_java_server_data(bot=True)
-  
-  if java_data:
-      print("Java Server Data:", java_data)
-  else:
-      print("Java server query failed.")
-  ```
+### Async
 
-- **Bedrock Server Data**
+```python
+import asyncio
+from rstatus import AsyncRStatusClient
 
-  For Bedrock servers, use:
 
-  ```python
-  bedrock_data = client.get_bedrock_server_data()
-  
-  if bedrock_data:
-      print("Bedrock Server Data:", bedrock_data)
-  else:
-      print("Bedrock server query failed.")
-  ```
+async def main() -> None:
+    client = AsyncRStatusClient("example.com")
+    data = await client.get_server_data(bot=False)
+    print(data)
 
-- **Bot Response (Java Only)**
 
-  Retrieve the bot response from a Java server with an optional version parameter:
+asyncio.run(main())
+```
 
-  ```python
-  bot_response = client.get_bot_response(version="1.16")
-  print("Bot Response:", bot_response)
-  ```
+Querying many servers at once:
 
-## API Reference
+```python
+import asyncio
+from rstatus import AsyncRStatusClient
 
-### `RStatusClient`
+async def status(target: str):
+    return await AsyncRStatusClient(target).get_server_data(bot=False)
 
-The main class provided by **RStatus** is `RStatusClient`, which inherits functionality from the underlying `MinecraftClient`, `JavaHandler`, and `BedrockHandler`.
+async def main() -> None:
+    targets = ["a.example.com", "b.example.com", "c.example.com"]
+    results = await asyncio.gather(*(status(t) for t in targets))
+    print(results)
 
-#### Constructor
+asyncio.run(main())
+```
+
+### The login probe (`bot`)
+
+`get_bot_response()`, and `get_*_server_data(bot=True)`, connect to a Java server as a player and report what its
+login step says — for example whether it is in premium (online) mode, whitelisted, or vulnerable to BungeeCord IP
+forwarding. This is an **intrusive** query (it opens a login connection, not just a status ping). Use it on servers
+you own or are allowed to test.
+
+```python
+client = RStatusClient("example.com")
+print(client.get_bot_response())            # reads the version from status first
+print(client.get_bot_response(version="1.21.4"))
+```
+
+### Logging
+
+RStatus logs through `logging.getLogger("rstatus")` and is silent until your application configures logging. Pass
+`debug=True` to the client to see what it does:
+
+```python
+client = RStatusClient("example.com", debug=True)
+```
+
+## API reference
+
+### `RStatusClient` / `AsyncRStatusClient`
+
+Same constructor and methods; the async methods are awaitable.
 
 ```python
 RStatusClient(
     target: str,
     timeout: int = 5,
     bungeehack: bool = False,
-    proxy_type: Optional[str] = None,
+    proxy_type: Optional[str] = None,     # "socks4" or "socks5"
     proxy_address: Optional[str] = None,
     proxy_port: Optional[int] = None,
     debug: bool = False,
-) -> None
+)
 ```
 
-- **`target`**: The target server address. It can be a domain (e.g., `"example.com"`) or include a port (e.g., `"example.com:25565"`).
-- **`timeout`**: Connection timeout in seconds (default is 5).
-- **`bungeehack`**: Enable compatibility with BungeeCord (default is `False`).
-- **`proxy_type`**, **`proxy_address`**, **`proxy_port`**: Settings to connect via a proxy (supports SOCKS4/SOCKS5).
-- **`debug`**: Enable debug logging for troubleshooting.
+- **`get_server_data(bot: bool = True)`** — the status, trying Java then Bedrock; `None` when both fail.
+- **`get_java_server_data(bot: bool = True)`** — the Java status, or `None`.
+- **`get_bedrock_server_data()`** — the Bedrock status, or `None`.
+- **`get_bot_response(version=None)`** — the login-probe result (Java only). `version` is a protocol number or a
+  version name; `None` reads it from the server's status first.
 
-#### Methods
+### Exceptions
 
-- **`get_server_data(bot: bool = True) -> Union[JavaServerResponse, BedrockServerResponse, None]`**  
-  Retrieves the status of the server. It first attempts a Java server query and, if unsuccessful, falls back to querying a Bedrock server.
-
-- **`get_java_server_data(bot: bool = True) -> Optional[JavaServerResponse]`**  
-  Specifically queries a Java server for its status data.
-
-- **`get_bedrock_server_data() -> Optional[BedrockServerResponse]`**  
-  Queries a Bedrock server for its status data. (Note: If the port is set to 25565, it automatically switches to the default Bedrock port 19132.)
-
-- **`get_bot_response(version: Union[str, int, None] = None) -> str`**  
-  Retrieves the server’s bot response for Java servers. You can optionally specify a server version.
+All raised errors subclass `rstatus.RStatusError`: `ResolutionError` (a target that will not resolve),
+`ConnectionClosedError` (the connection dropped mid-packet) and `ProtocolError` (bytes that do not read as the
+protocol expects). Queries return `None` on a failed lookup rather than raising, so you usually only see
+`ResolutionError`, raised from the constructor when a domain cannot be resolved.
 
 ## Contributing
 
-Contributions are welcome! If you find any issues or have suggestions for improvements, feel free to open an issue or submit a pull request.
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Issues and pull requests go on
+[GitHub](https://github.com/rulosdev/rstatus).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).

@@ -1,8 +1,13 @@
 .idea/
+.vscode/
 __pycache__/
 *.pyc
 .venv/
+venv/
 *.log
 *.egg-info/
 build/
 dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

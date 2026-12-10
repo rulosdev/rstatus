@@ -1,64 +1,84 @@
+import ipaddress
+import logging
+import re
 import socket
 from typing import Optional
 
 import dns.resolver
 
+_log = logging.getLogger('rstatus')
+_HOSTNAME = re.compile(
+    r'^(?=.{1,253}$)'
+    r'([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9_])?\.)*'
+    r'[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9_])?$'
+)
+
 
 class Resolver:
+    """Turns a Minecraft target into an address and a port."""
+
     @staticmethod
     def domain_resolver(domain: str) -> Optional[str]:
         """
-        This method is used to resolve a domain to an IP address.
+        Resolve a domain to an IP address, accepting both IPv4 and IPv6.
 
-        :param domain: The domain to resolve.
-        :return: The IP address of the domain or None if the domain could not be resolved.
+        :param str domain: the domain to resolve.
+        :return Optional[str]: the first address found, or None when the domain does not resolve.
         """
         try:
-            return socket.gethostbyname(domain)
-        
+            infos: list = socket.getaddrinfo(domain, None)
+
         except (socket.gaierror, OSError, UnicodeError):
+            _log.debug('could not resolve domain %s', domain)
             return None
+
+        if not infos:
+            return None
+
+        # Each getaddrinfo row is (family, type, proto, canonname, sockaddr); the address is sockaddr[0]
+        return infos[0][4][0]
 
     @staticmethod
     def minecraft_port(domain: str) -> Optional[int]:
         """
-        This method is used to get the Minecraft server port from a domain.
+        Read the Minecraft SRV record of a domain to find its server port.
 
-        :param domain: The domain to get the Minecraft server port from.
-        :return: The Minecraft server port or None if the port could not be found.
+        :param str domain: the domain to look up.
+        :return Optional[int]: the port the SRV record names, or None when there is no such record.
         """
         try:
-            return dns.resolver.resolve(f'_minecraft._tcp.{domain}', 'SRV')[0].port
-        
-        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.resolver.NXDOMAIN, dns.resolver.Timeout):
+            answer = dns.resolver.resolve(f'_minecraft._tcp.{domain}', 'SRV')
+
+        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.resolver.NXDOMAIN,
+                dns.resolver.Timeout, dns.exception.DNSException):
             return None
 
-    @staticmethod
-    def is_domain(domain: str) -> bool:
-        """
-        This method is used to check if a string is a domain.
+        return answer[0].port
 
-        :param domain: The string to check.
-        :return: True if the string is a domain, False otherwise.
+    @staticmethod
+    def is_domain(value: str) -> bool:
         """
-        try:
-            socket.gethostbyname(domain)
-            return True
-        
-        except (socket.gaierror, OSError, UnicodeError):
+        Say whether a string looks like a domain name rather than a literal IP address.
+
+        :param str value: the string to check.
+        :return bool: True when it is a hostname and not an IP literal.
+        """
+        if Resolver.is_ip(value):
             return False
 
-    @staticmethod
-    def is_ip(ip: str) -> bool:
-        """
-        This method is used to check if a string is an IP address.
+        return _HOSTNAME.match(value) is not None
 
-        :param ip: The string to check.
-        :return: True if the string is an IP address, False otherwise.
+    @staticmethod
+    def is_ip(value: str) -> bool:
+        """
+        Say whether a string is a literal IPv4 or IPv6 address.
+
+        :param str value: the string to check.
+        :return bool: True when it parses as an IP address.
         """
         try:
-            socket.inet_aton(ip)
+            ipaddress.ip_address(value)
             return True
-        
-        except (socket.error, OSError):
+
+        except ValueError:
             return False

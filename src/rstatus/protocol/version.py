@@ -1,21 +1,29 @@
 from typing import Optional
 
+DEFAULT_PROTOCOL: int = 47
+
 
 class ProtocolVersion:
-    _versions: dict[str, int] = {}
+    """The registry that maps Minecraft version names to their network protocol numbers."""
 
-    def __init__(self, version: str, protocol: int):
-        self.version = version
-        self.protocol = protocol
+    _versions: dict[str, 'ProtocolVersion'] = {}
+
+    def __init__(self, version: str, protocol: int) -> None:
+        """
+        :param str version: the version name, such as '1.21.4'.
+        :param int protocol: its network protocol number.
+        """
+        self.version: str = version
+        self.protocol: int = protocol
 
     @classmethod
-    def register(cls, version: str, protocol: int, subversions: Optional[list] = None) -> None:
+    def register(cls, version: str, protocol: int, subversions: Optional[list[str]] = None) -> None:
         """
-        Register a new protocol version.
+        Register a version and any subversions that share its protocol number.
 
-        :param str version: Version name.
-        :param int protocol: Protocol number.
-        :param Optional[list] subversions: Subversions of the version.
+        :param str version: the version name.
+        :param int protocol: its protocol number.
+        :param Optional[list[str]] subversions: other names on the same protocol, such as the patch releases.
         """
         cls._versions[version] = ProtocolVersion(version, protocol)
 
@@ -24,39 +32,46 @@ class ProtocolVersion:
                 cls._versions[subversion] = ProtocolVersion(subversion, protocol)
 
     @classmethod
-    def get_version_by_protocol(cls, protocol: int) -> str:
+    def get_version_by_protocol(cls, protocol: int) -> Optional[str]:
         """
-        Get the version name by its protocol number.
+        Find the base version name registered for a protocol number.
 
-        :param int protocol: Protocol number.
-        :return str: The version name.
+        :param int protocol: a protocol number.
+        :return Optional[str]: the first version registered on that protocol, or None when none is.
         """
-        for version, version_protocol in cls._versions.items():
-            if version_protocol.protocol == protocol:
+        for version, entry in cls._versions.items():
+            if entry.protocol == protocol:
                 return version
+
+        return None
 
     @classmethod
     def get_protocol_by_version(cls, version: str) -> int:
         """
-        Get the protocol number by its version name.
+        Find the protocol number for a version name, falling back to 1.8 when it is unknown.
 
-        :param str version: Version name.
-        :return int: The protocol number.
+        :param str version: a version name.
+        :return int: its protocol number, or the 1.8 protocol (47) when the name is not registered.
         """
-        return cls._versions.get(version, cls._versions.get('1.8')).protocol
-    
+        entry: Optional[ProtocolVersion] = cls._versions.get(version)
+
+        if entry is not None:
+            return entry.protocol
+
+        return DEFAULT_PROTOCOL
+
     @classmethod
     def get_all_versions(cls) -> list[str]:
         """
-        Get all registered versions.
+        List every registered version name.
 
-        :return list[str]: A list of all registered versions.
+        :return list[str]: all registered names, in the order they were registered.
         """
         return list(cls._versions.keys())
-    
+
     @classmethod
     def initialize_versions(cls) -> None:
-        """ Initialize all versions. """
+        """Register every Minecraft Java Edition release known to this library."""
         cls.register('1.8', 47, ['1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7', '1.8.8', '1.8.9'])
         cls.register('1.9', 107)
         cls.register('1.9.1', 108)
@@ -99,6 +114,15 @@ class ProtocolVersion:
         cls.register('1.21', 767, ['1.21.1'])
         cls.register('1.21.2', 768, ['1.21.3'])
         cls.register('1.21.4', 769)
+        cls.register('1.21.5', 770)
+        cls.register('1.21.6', 771)
+        cls.register('1.21.7', 772, ['1.21.8'])
+        cls.register('1.21.9', 773, ['1.21.10'])
+        cls.register('1.21.11', 774)
+        cls.register('26.1', 775, ['26.1.1', '26.1.2'])
+        cls.register('26.2', 776)
+        cls.register('26.3', 777)
+        cls.register('26.4', 778)
 
 
 ProtocolVersion.initialize_versions()

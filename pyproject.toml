@@ -1,25 +1,73 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rstatus"
-version = "0.0.2"
+version = "1.0.0"
 authors = [
-  { name="Pedro Agustin Vega", email="pedroagustinvega@proton.me" },
+  { name = "Pedro Agustin Vega", email = "pedroagustinvega@proton.me" },
 ]
-description = "Library to query Minecraft server data"
+description = "Query Minecraft Java and Bedrock servers for their status"
 readme = "README.md"
-requires-python = ">=3.7"
-license = { file="LICENSE" }
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["minecraft", "server", "status", "ping", "java", "bedrock", "slp", "motd"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
+    "Topic :: Games/Entertainment",
+    "Topic :: Internet",
+    "Typing :: Typed",
 ]
 dependencies = [
     "PySocks>=1.7.1",
     "dnspython>=2.7.0",
 ]
+
+[project.optional-dependencies]
+proxy-async = ["python-socks>=2.4.0"]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
 [project.urls]
-"Repository" = "https://github.com/wrrulosdev/rstatus"
+Homepage = "https://github.com/rulosdev/rstatus"
+Repository = "https://github.com/rulosdev/rstatus"
+Issues = "https://github.com/rulosdev/rstatus/issues"
+Changelog = "https://github.com/rulosdev/rstatus/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rstatus = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4"]
+
+[tool.ruff.lint.isort]
+order-by-type = false
+
+[tool.mypy]
+packages = ["rstatus"]
+ignore_missing_imports = true
+warn_redundant_casts = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

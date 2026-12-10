@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Optional
 
 
 @dataclass
@@ -12,21 +13,21 @@ class Version:
     text: str
     original: str
     protocol: int
-    version_name: str
+    version_name: Optional[str]
 
 
 @dataclass
 class Players:
     online: int
     max: int
-    players: str
-    sample: list
+    players: Optional[str]
+    sample: list = field(default_factory=list)
 
 
 @dataclass
 class ModInfo:
     type: str
-    mod_list: list
+    mod_list: list = field(default_factory=list)
 
 
 @dataclass
