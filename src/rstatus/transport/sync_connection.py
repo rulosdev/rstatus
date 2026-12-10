@@ -5,12 +5,11 @@ from typing import Optional
 
 import socks
 
-from ..exceptions import ConnectionClosedError
-from ..packets.base import MinecraftPacket
+from ..exceptions import ConnectionClosedError, ProtocolError
+from ..packets.base import MAX_VARINT_BYTES, MinecraftPacket
 from ..utils.compression import CompressionHandler
 
 _log = logging.getLogger('rstatus')
-MAX_VARINT_BYTES: int = 5
 
 
 class SyncConnection:
@@ -36,8 +35,8 @@ class SyncConnection:
         self.compression: CompressionHandler = CompressionHandler()
 
     def connect_tcp(self) -> None:
-        """Open a TCP connection to the server, through a SOCKS proxy when one is set."""
-        if self.proxy_type is not None and self.proxy_address is not None and self.proxy_port is not None:
+        """Open a TCP connection to the server, through the SOCKS proxy whenever one is set."""
+        if self.proxy_type is not None:
             self.sock = self._open_proxy_socket()
 
         else:
@@ -56,6 +55,14 @@ class SyncConnection:
         self.sock = socket.socket(family, socket.SOCK_DGRAM)
         self.sock.settimeout(self.timeout)
         _log.debug('opened (udp) socket for %s:%s', self.address, self.port)
+
+    def set_read_timeout(self, seconds: float) -> None:
+        """
+        Change how long a read waits before it gives up.
+
+        :param float seconds: the new timeout, in seconds.
+        """
+        self._require_socket().settimeout(seconds)
 
     def send(self, data: bytes) -> None:
         """
@@ -90,17 +97,8 @@ class SyncConnection:
         :return bytes: the packet body.
         """
         packet_length: int = self._read_varint()
-        packet_data: bytes = self._read_exactly(packet_length)
-
-        if self.compression.compression_enabled:
-            uncompressed_length, index = MinecraftPacket.read_varint_from_data(packet_data)
-
-            if uncompressed_length > 0:
-                return self.compression.decompress(packet_data[index:])
-
-            return packet_data[index:]
-
-        return packet_data
+        MinecraftPacket.check_packet_length(packet_length)
+        return MinecraftPacket.read_body(self._read_exactly(packet_length), self.compression)
 
     def close(self) -> None:
         """Close the socket and forget it."""
@@ -131,6 +129,9 @@ class SyncConnection:
         :return socks.socksocket: the connected proxy socket.
         """
         kind: str = (self.proxy_type or '').lower()
+
+        if not self.proxy_address or self.proxy_port is None:
+            raise ValueError('a proxy needs both proxy_address and proxy_port')
 
         if kind == 'socks4':
             proxy_kind: int = socks.SOCKS4
@@ -175,8 +176,7 @@ class SyncConnection:
 
         :return int: the VarInt value.
         """
-        num_read: int = 0
-        result: int = 0
+        raw: bytes = b''
 
         while True:
             byte: bytes = self._require_socket().recv(1)
@@ -184,17 +184,16 @@ class SyncConnection:
             if not byte:
                 raise ConnectionClosedError('connection closed while reading a VarInt')
 
-            value: int = byte[0]
-            result |= (value & 0x7F) << (7 * num_read)
-            num_read += 1
+            raw += byte
 
-            if num_read > MAX_VARINT_BYTES:
-                raise ConnectionClosedError('VarInt is too big (more than 5 bytes)')
-
-            if not value & 0x80:
+            if not byte[0] & 0x80:
                 break
 
-        return result
+            if len(raw) >= MAX_VARINT_BYTES:
+                raise ProtocolError('VarInt is too big (more than 5 bytes)')
+
+        value, _ = MinecraftPacket.read_varint_from_data(raw)
+        return value
 
     def _require_socket(self) -> socket.socket:
         """

@@ -2,16 +2,22 @@
 
 **RStatus** is a typed Python library for querying Minecraft server data, for both **Java** and **Bedrock**
 servers. It gives you a small, unified API to read a server's status: MOTD, player counts, version and protocol,
-favicon, mod info and ping. It resolves domains (with Minecraft SRV records), supports SOCKS proxies, and ships
-both a synchronous client and an `asyncio` client for querying many servers at once.
+favicon, mod info and ping. It talks to servers the way the vanilla client does, supports SOCKS proxies, and ships
+a synchronous client, an `asyncio` client for querying many servers at once, and an `rstatus` command-line tool.
 
 ## Features
 
 - **Java and Bedrock** behind one API, with a Java-first fallback.
 - **Synchronous and async clients** with the same methods (`RStatusClient`, `AsyncRStatusClient`).
-- **Automatic DNS resolution**, including Minecraft `_minecraft._tcp` SRV records and IPv6.
-- **SOCKS4/5 proxy support** for Java queries.
+- **Answers like the game sees them.** The handshake names the server as you typed it (or as its SRV record says),
+  so servers behind BungeeCord or Velocity forced hosts, hostname-routed hosts and DDoS filters answer with the real
+  server instead of a placeholder. SRV records are followed to their host and port, and IPv4 is preferred, as the
+  Java client does.
+- **Real ping**, measured with a Ping/Pong exchange, which is what the in-game server list shows.
+- **MOTD with its colours**: JSON text components become legacy `§` codes, and a plain version has no codes at all.
+- **SOCKS4/5 proxy support** for Java queries on both clients, and never a silent direct connection.
 - **Up-to-date protocol table**, through the latest Java Edition release.
+- **Hardened against bad replies**: malformed or hostile responses give `None`, never an exception from deep inside.
 - **Fully typed** and shipped with a `py.typed` marker, so your editor and type checker see the types.
 - **Login probe** (Java only, opt-in): reads what a server's login step reveals about its security posture
   (premium mode, whitelist, BungeeCord IP forwarding, and so on).
@@ -23,8 +29,7 @@ pip install rstatus
 ```
 
 > RStatus depends on [PySocks](https://pypi.org/project/PySocks/) and
-> [dnspython](https://pypi.org/project/dnspython/); both install automatically. For a SOCKS proxy on the async
-> client, install the extra: `pip install "rstatus[proxy-async]"`.
+> [dnspython](https://pypi.org/project/dnspython/); both install automatically.
 
 ## Usage
 
@@ -32,13 +37,13 @@ pip install rstatus
 from rstatus import RStatusClient
 
 # Create a client for the target server (domain or IP, with an optional :port)
-client = RStatusClient("example.com:25565")
+client = RStatusClient("example.com")
 
 # Get the server status (tries Java first, falls back to Bedrock)
 server_data = client.get_server_data(bot=False)
 
 if server_data is not None:
-    print(server_data.motd.text)
+    print(server_data.motd.plain)
     print(server_data.version.text, server_data.version.protocol)
     print(server_data.players.online, "/", server_data.players.max)
     print(server_data.ping, "ms")
@@ -52,7 +57,7 @@ else:
 # Java
 java_data = client.get_java_server_data(bot=False)
 
-# Bedrock (a :25565 target is switched to the default Bedrock port 19132 automatically)
+# Bedrock (with no port, or :25565, the default Bedrock port 19132 is used)
 bedrock_data = client.get_bedrock_server_data()
 ```
 
@@ -88,6 +93,58 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+### Command line
+
+Installing the package adds an `rstatus` command (also `python -m rstatus`):
+
+```bash
+rstatus play.example.com
+```
+
+```text
+play.example.com (Java)
+  Address  203.0.113.10:25565
+  MOTD     Example Network
+           Season 3 is live!
+  Version  Velocity 3.4.0 (26.4, protocol 778)
+  Players  1234 / 5000
+  Ping     42 ms
+```
+
+`--json` prints everything the server answered, `-e java` or `-e bedrock` picks one edition, `-t` sets the timeout,
+and `--proxy socks5://HOST:PORT` sends Java queries through a proxy. The exit code is `0` when the server answered,
+`1` when it did not, and `2` when the target or an option is wrong, so it slots into scripts and monitoring.
+
+### What the fields hold
+
+- **`motd.original`**: the MOTD with its colours and formatting as legacy `§` codes, line breaks kept.
+- **`motd.text`**: the same on one line, with MiniMessage tags turned into `&` codes.
+- **`motd.plain`**: the MOTD with no codes at all, ready to show as text.
+- **`version.protocol`** and **`version.version_name`**: the protocol the server will speak with an up-to-date
+  client, and its version name when it is a known release. Proxies such as Velocity report the newest version they
+  support.
+- **`ping`**: the round trip of a Ping/Pong exchange in milliseconds, as the in-game server list shows it; for a
+  server that does not answer the Ping, the time the status itself took.
+
+### How targets are resolved
+
+A Java target is resolved the way the vanilla client resolves it: a domain with no port follows its
+`_minecraft._tcp` SRV record to the host and port it names, and that host name is announced in the handshake.
+Proxies use that name to pick the server that answers, so querying by name gives the same answer players see. The
+resolved values are on the client as `server_host`, `server_address` and `server_port`. A Bedrock target ignores
+SRV records and uses port 19132 unless you give another.
+
+### Proxies
+
+```python
+client = RStatusClient("example.com", proxy_type="socks5", proxy_address="127.0.0.1", proxy_port=1080)
+```
+
+Java queries, status and login probe alike, go through the proxy on both clients. A proxy setting that is unknown
+or incomplete raises `ValueError` when you make the client, rather than quietly connecting straight to the server.
+A Bedrock ping is UDP and cannot go through a SOCKS proxy, so with a proxy set `get_bedrock_server_data()` returns
+`None` instead of sending it from your own address.
 
 ### The login probe (`bot`)
 
@@ -134,13 +191,16 @@ RStatusClient(
 - **`get_bedrock_server_data()`** — the Bedrock status, or `None`.
 - **`get_bot_response(version=None)`** — the login-probe result (Java only). `version` is a protocol number or a
   version name; `None` reads it from the server's status first.
+- **`server_host`**, **`server_address`**, **`server_port`** — the resolved Java target: the name announced, the
+  address connected to and the port. The async client fills them on its first query.
 
 ### Exceptions
 
 All raised errors subclass `rstatus.RStatusError`: `ResolutionError` (a target that will not resolve),
 `ConnectionClosedError` (the connection dropped mid-packet) and `ProtocolError` (bytes that do not read as the
 protocol expects). Queries return `None` on a failed lookup rather than raising, so you usually only see
-`ResolutionError`, raised from the constructor when a domain cannot be resolved.
+`ResolutionError`, raised from the constructor (or the async client's first query) when a domain cannot be
+resolved, and `ValueError` for a proxy setting that cannot work.
 
 ## Contributing
 

@@ -6,6 +6,7 @@ from typing import Optional
 class MOTD:
     text: str
     original: str
+    plain: str = ''
 
 
 @dataclass

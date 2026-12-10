@@ -18,6 +18,10 @@ keeps working.
 - Protocol numbers through the latest Java Edition release (up to 26.4 / protocol 778), with subversions.
 - IPv6 support for Java queries, and a bracketed `[::1]:port` target form.
 - A cap on how much a compressed packet may expand, so a malicious packet cannot exhaust memory.
+- An `rstatus` command-line tool (also `python -m rstatus`), with `--json` output and exit codes for scripts.
+- `MOTD.plain`, the MOTD with no colour codes, on both editions.
+- `server_host` on both clients: the name announced in the handshake.
+- Offline integration tests that run both clients against fake Java and Bedrock servers on localhost.
 
 ### Changed
 
@@ -26,6 +30,20 @@ keeps working.
 - Internals moved to composition: a pure protocol/parsing core, a transport layer and per-query state, in place of
   the old multiple-inheritance client. The probe's login state no longer leaks between calls.
 - `requires-python` is now `>=3.9` (the library uses builtin generics), matching what the code actually needs.
+- The status handshake announces the newest known protocol, as an up-to-date vanilla client does, instead of 1.8.
+  Proxies such as Velocity and BungeeCord echo it back, so they now report the newest version they support rather
+  than `47`.
+- `ping` is the round trip of a Ping/Pong exchange, the number the in-game server list shows. A server that does
+  not answer the Ping falls back to the time the status took, which used to be the only measure.
+- A MOTD sent as JSON text components keeps its colours and formatting as legacy `§` codes in `motd.original` and
+  `motd.text`, where they used to be dropped.
+- The login probe sends the Login Start shape the server's protocol expects on the first try, instead of guessing
+  through retries that each opened another connection. It also answers a Cookie Request (1.20.5 and later).
+- A domain that has both kinds of address resolves to IPv4 first, as the Java client does.
+- Proxy settings are checked when the client is made: an unknown type, or an address without a port, raises
+  `ValueError`. With a proxy set, Bedrock queries are skipped, since a UDP ping cannot go through SOCKS.
+- The unused `proxy-async` extra is gone: the async client sends proxied Java queries through the same PySocks code
+  in a worker thread.
 
 ### Fixed
 
@@ -35,3 +53,16 @@ keeps working.
 - Resolving an unknown domain reports the domain in the error instead of `None`.
 - Length-prefixed reads are bounds-checked, so a truncated or malformed response is reported, not read past.
 - Packaging metadata is correct: the real repository URL, a bundled `LICENSE`, and a matching version.
+- The handshake announced the server's IP address instead of its name. Servers behind BungeeCord or Velocity forced
+  hosts, hostname-routed hosts and DDoS filters answered with a placeholder or a refusal (`Unknown`,
+  `Invalid Server`) instead of their real status.
+- SRV records gave only their port: the host they point at was ignored, so the query went to the domain's own
+  address, and a domain with only an SRV record did not resolve at all. Bedrock no longer borrows the Java SRV port.
+- `encode_varint` looped forever on a negative number. VarInts are now signed 32-bit both ways, as the protocol
+  defines them.
+- A malformed status reply (a field of the wrong JSON type, text that is not UTF-8, an oversized packet length, a
+  VarInt that never ends) raised `AttributeError`, `TypeError` or `UnicodeDecodeError` out of the client instead of
+  giving `None`.
+- A proxy setting with a missing address or port connected straight to the server, showing the user's own address,
+  and the async client ignored the proxy for status queries altogether.
+- The login probe's IP-forwarding retry could repeat until the attempt limit instead of retrying once.

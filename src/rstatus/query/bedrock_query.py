@@ -30,13 +30,13 @@ class SyncBedrockQuery:
         :return Optional[BedrockServerResponse]: the status, or None when the server could not be queried.
         """
         try:
-            start_time: float = time.time()
+            start_time: float = time.perf_counter()
 
             with SyncConnection(self.address, self.port, self.timeout) as conn:
                 conn.open_udp()
                 conn.send_datagram(build_unconnected_ping())
                 data: bytes = conn.receive_datagram()
-                ping: int = int((time.time() - start_time) * 1000)
+                ping: int = round((time.perf_counter() - start_time) * 1000)
 
             server_data: BedrockServerResponse = parse_pong(data, self.address, self.port)
             server_data.ping = ping

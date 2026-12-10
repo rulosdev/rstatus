@@ -34,12 +34,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-proxy-async = ["python-socks>=2.4.0"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "mypy>=1.10",
 ]
+
+[project.scripts]
+rstatus = "rstatus.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/rulosdev/rstatus"

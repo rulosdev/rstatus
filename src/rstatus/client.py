@@ -1,7 +1,8 @@
 import logging
 from typing import Optional, Union
 
-from ._targets import DEFAULT_BEDROCK_PORT, DEFAULT_JAVA_PORT, enable_debug_logging, resolve_target
+from ._targets import enable_debug_logging, resolve_bedrock_target, resolve_java_target, Target, validate_proxy
+from .exceptions import ResolutionError
 from .models.bedrock_server_data import BedrockServerResponse
 from .models.java_server_data import JavaServerResponse
 from .query.bedrock_query import SyncBedrockQuery
@@ -24,6 +25,7 @@ class RStatusClient:
         :param Optional[int] proxy_port: the proxy port, when a proxy is used.
         :param bool debug: whether to log what the client does at DEBUG level.
         """
+        validate_proxy(proxy_type, proxy_address, proxy_port)
         self.target: str = target
         self.timeout: int = timeout
         self.bungeehack: bool = bungeehack
@@ -35,9 +37,11 @@ class RStatusClient:
         if debug:
             enable_debug_logging()
 
-        address, port = resolve_target(target)
-        self.server_address: str = address
-        self.server_port: int = port
+        java_target: Target = resolve_java_target(target)
+        self.server_host: str = java_target.host
+        self.server_address: str = java_target.address
+        self.server_port: int = java_target.port
+        self._bedrock_target: Optional[Target] = None
 
     def get_server_data(self, bot: bool = True) -> Union[JavaServerResponse, BedrockServerResponse, None]:
         """
@@ -66,10 +70,22 @@ class RStatusClient:
         """
         Query the server as a Bedrock server, using the default Bedrock port when none was given.
 
-        :return Optional[BedrockServerResponse]: the status, or None when the query failed.
+        :return Optional[BedrockServerResponse]: the status, or None when the query failed or a proxy is set, since a
+            Bedrock ping cannot go through a SOCKS proxy and would show your own address.
         """
-        port: int = DEFAULT_BEDROCK_PORT if self.server_port == DEFAULT_JAVA_PORT else self.server_port
-        return SyncBedrockQuery(self.server_address, port, self.timeout).status()
+        if self.proxy_type is not None:
+            _log.warning('skipping the Bedrock query: it cannot go through a SOCKS proxy')
+            return None
+
+        try:
+            if self._bedrock_target is None:
+                self._bedrock_target = resolve_bedrock_target(self.target)
+
+        except ResolutionError as ex:
+            _log.debug('bedrock query for %s skipped: %s', self.target, ex)
+            return None
+
+        return SyncBedrockQuery(self._bedrock_target.address, self._bedrock_target.port, self.timeout).status()
 
     def get_bot_response(self, version: Union[str, int, None] = None) -> str:
         """
@@ -88,4 +104,4 @@ class RStatusClient:
         :return SyncJavaQuery: a new query.
         """
         return SyncJavaQuery(self.server_address, self.server_port, self.timeout, self.bungeehack, self.proxy_type,
-                             self.proxy_address, self.proxy_port)
+                             self.proxy_address, self.proxy_port, host=self.server_host)

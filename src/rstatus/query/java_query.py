@@ -5,7 +5,7 @@ import time
 import uuid
 from typing import Optional, Union
 
-from ..codec.java import parse_status
+from ..codec.java import build_ping_request, build_status_request, is_pong, parse_status, pong_wait
 from ..exceptions import RStatusError
 from ..models.java_server_data import JavaServerResponse
 from ..packets.base import MinecraftPacket
@@ -18,12 +18,18 @@ from ..utils.response import BotResponse
 
 _log = logging.getLogger('rstatus')
 
-STATUS_STATE: int = 1
 LOGIN_STATE: int = 2
+COOKIE_REQUEST_PROTOCOL: int = 766
 BOT_USERNAME: str = 'Tarima'
 MAX_BOT_ATTEMPTS: int = 10
 THROTTLE_WAIT_SECONDS: float = 5.5
 TCPSHIELD_PROTOCOL: int = 120
+FALLBACK_LOGIN_MODES: tuple[int, ...] = (
+    LoginStartPacket.NAME_UUID,
+    LoginStartPacket.NAME_ONE_FLAG,
+    LoginStartPacket.NAME_TWO_FLAGS,
+    LoginStartPacket.NAME_ONLY,
+)
 
 
 class SyncJavaQuery:
@@ -31,7 +37,7 @@ class SyncJavaQuery:
 
     def __init__(self, address: str, port: int, timeout: int, bungeehack: bool = False,
                  proxy_type: Optional[str] = None, proxy_address: Optional[str] = None,
-                 proxy_port: Optional[int] = None) -> None:
+                 proxy_port: Optional[int] = None, host: Optional[str] = None) -> None:
         """
         :param str address: the resolved server address.
         :param int port: the server port.
@@ -40,6 +46,7 @@ class SyncJavaQuery:
         :param Optional[str] proxy_type: 'socks4' or 'socks5', or None for a direct connection.
         :param Optional[str] proxy_address: the proxy address, when a proxy is used.
         :param Optional[int] proxy_port: the proxy port, when a proxy is used.
+        :param Optional[str] host: the host name to announce in the handshake, or None to announce the address.
         """
         self.address: str = address
         self.port: int = port
@@ -48,9 +55,11 @@ class SyncJavaQuery:
         self.proxy_type: Optional[str] = proxy_type
         self.proxy_address: Optional[str] = proxy_address
         self.proxy_port: Optional[int] = proxy_port
+        self.host: str = host or address
         self.bot_attempts: int = 0
         self.last_bot_response: str = ''
-        self.login_packet_mode: int = 0
+        self.login_packet_mode: Optional[int] = None
+        self.tried_login_modes: list[int] = []
 
     def status(self, bot: bool = True) -> Optional[JavaServerResponse]:
         """
@@ -60,14 +69,12 @@ class SyncJavaQuery:
         :return Optional[JavaServerResponse]: the status, or None when the server could not be queried.
         """
         try:
-            start_time: float = time.time()
-
             with self._connection() as conn:
+                start_time: float = time.perf_counter()
                 conn.connect_tcp()
-                self._send_handshake(conn, DEFAULT_PROTOCOL, STATUS_STATE)
-                conn.send(MinecraftPacket().build_packet(0x00))
+                conn.send(build_status_request(self.host, self.port))
                 payload: bytes = conn.read_packet()
-                ping: int = int((time.time() - start_time) * 1000)
+                ping: int = self._measure_ping(conn, time.perf_counter() - start_time)
 
             server_data: JavaServerResponse = parse_status(payload, self.address, self.port)
             server_data.ping = ping
@@ -78,8 +85,8 @@ class SyncJavaQuery:
 
             return server_data
 
-        except (RStatusError, OSError, json.JSONDecodeError) as ex:
-            _log.debug('java status for %s:%s failed: %s', self.address, self.port, ex)
+        except (RStatusError, OSError) as ex:
+            _log.debug('java status for %s:%s failed: %s', self.host, self.port, ex)
             return None
 
     def bot_response(self, version: Union[str, int, None] = None) -> str:
@@ -105,24 +112,49 @@ class SyncJavaQuery:
             _log.debug('unknown protocol %s, logging in as 1.8 (47)', protocol)
             protocol = DEFAULT_PROTOCOL
 
-        if self.login_packet_mode == 5:
-            self.login_packet_mode = -1
-            protocol = DEFAULT_PROTOCOL
-            time.sleep(THROTTLE_WAIT_SECONDS)
+        mode: Optional[int] = self.login_packet_mode
+
+        if mode is None:
+            mode = LoginStartPacket.mode_for_protocol(protocol)
+
+        self.tried_login_modes.append(mode)
 
         try:
             with self._connection() as conn:
                 conn.connect_tcp()
                 self._send_handshake(conn, protocol, LOGIN_STATE)
-                self._send_login_start(conn)
-                result: str = self._handle_login_response(conn)
+                conn.send(LoginStartPacket(BOT_USERNAME, mode).build_packet(0x00, compression_handler=conn.compression))
+                result: str = self._handle_login_response(conn, protocol)
 
             self.last_bot_response = result
             return self._retry_if_needed(result, protocol)
 
         except (RStatusError, OSError) as ex:
-            _log.debug('bot login for %s:%s failed: %s', self.address, self.port, ex)
+            _log.debug('bot login for %s:%s failed: %s', self.host, self.port, ex)
             return 'Connection failed'
+
+    def _measure_ping(self, conn: SyncConnection, status_seconds: float) -> int:
+        """
+        Measure the round trip with a Ping Request, as the game's server list does, or fall back to the status time.
+
+        :param SyncConnection conn: the open connection, past its status response.
+        :param float status_seconds: how long the connection and the status took, in seconds.
+        :return int: the ping in milliseconds.
+        """
+        token: int = int(time.time() * 1000)
+
+        try:
+            conn.set_read_timeout(pong_wait(self.timeout, status_seconds))
+            sent_at: float = time.perf_counter()
+            conn.send(build_ping_request(token))
+
+            if is_pong(conn.read_packet(), token):
+                return round((time.perf_counter() - sent_at) * 1000)
+
+        except (RStatusError, OSError) as ex:
+            _log.debug('no pong from %s:%s, using the status time: %s', self.host, self.port, ex)
+
+        return round(status_seconds * 1000)
 
     def _resolve_protocol(self, version: Union[str, int, None]) -> Optional[int]:
         """
@@ -157,14 +189,20 @@ class SyncJavaQuery:
         """
         lowered: str = result.lower()
 
-        if 'ip forwarding' in lowered:
+        if 'ip forwarding' in lowered and not self.bungeehack:
             _log.debug('ip forwarding detected, retrying with BungeeHack')
             self.bungeehack = True
             self.bot_attempts += 1
             return self.bot_response(version=protocol)
 
         if 'io.netty.handler.codec' in lowered:
-            self.login_packet_mode += 1
+            # The server could not decode the Login Start, so its real protocol differs: try a shape not tried yet
+            untried: list[int] = [mode for mode in FALLBACK_LOGIN_MODES if mode not in self.tried_login_modes]
+
+            if not untried:
+                return result
+
+            self.login_packet_mode = untried[0]
             self.bot_attempts += 1
             return self.bot_response(version=protocol)
 
@@ -176,11 +214,12 @@ class SyncJavaQuery:
 
         return result
 
-    def _handle_login_response(self, conn: SyncConnection) -> str:
+    def _handle_login_response(self, conn: SyncConnection, protocol: int) -> str:
         """
         Read packets until the server's login step gives an outcome.
 
         :param SyncConnection conn: the open connection.
+        :param int protocol: the protocol the login uses.
         :return str: the login outcome.
         """
         while True:
@@ -204,6 +243,9 @@ class SyncJavaQuery:
             elif packet_id == 0x04:
                 self._answer_login_plugin_request(conn, packet[index:])
 
+            elif packet_id == 0x05 and protocol >= COOKIE_REQUEST_PROTOCOL:
+                self._answer_cookie_request(conn, packet[index:])
+
             else:
                 return 'Connection failed - Unknown packet id'
 
@@ -219,7 +261,7 @@ class SyncJavaQuery:
         try:
             return MinecraftPacket.parse_chat(json.loads(reason_json))
 
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return reason_json
 
     def _answer_login_plugin_request(self, conn: SyncConnection, data: bytes) -> None:
@@ -237,6 +279,20 @@ class SyncJavaQuery:
         response.data += struct.pack('>?', False)
         conn.send(response.build_packet(0x02, compression_handler=conn.compression))
 
+    def _answer_cookie_request(self, conn: SyncConnection, data: bytes) -> None:
+        """
+        Answer a Cookie Request the way a client holding no cookie does.
+
+        :param SyncConnection conn: the open connection.
+        :param bytes data: the request body after its id.
+        """
+        identifier, _ = MinecraftPacket.read_string_from_data(data)
+        _log.debug('cookie request for %s', identifier)
+        response: MinecraftPacket = MinecraftPacket()
+        response.data += response.encode_string_varint(identifier)
+        response.data += struct.pack('>?', False)
+        conn.send(response.build_packet(0x04, compression_handler=conn.compression))
+
     def _send_handshake(self, conn: SyncConnection, protocol: int, next_state: int) -> None:
         """
         Send the handshake, adding BungeeCord IP-forwarding data when it is enabled.
@@ -247,22 +303,13 @@ class SyncJavaQuery:
         """
         if self.bungeehack:
             player_uuid: uuid.UUID = uuid.uuid3(uuid.NAMESPACE_DNS, 'MCPTool')
-            address: str = f'{self.address}\x00127.0.0.1\x00{player_uuid}'
+            host: str = f'{self.host}\x00127.0.0.1\x00{player_uuid}'
 
         else:
-            address = self.address
+            host = self.host
 
-        handshake: HandshakePacket = HandshakePacket(protocol, address, self.port, next_state)
+        handshake: HandshakePacket = HandshakePacket(protocol, host, self.port, next_state)
         conn.send(handshake.build_packet(0x00, compression_handler=conn.compression))
-
-    def _send_login_start(self, conn: SyncConnection) -> None:
-        """
-        Send the Login Start packet in the current login-packet shape.
-
-        :param SyncConnection conn: the open connection.
-        """
-        login_start: LoginStartPacket = LoginStartPacket(BOT_USERNAME, self.login_packet_mode)
-        conn.send(login_start.build_packet(0x00, compression_handler=conn.compression))
 
     def _connection(self) -> SyncConnection:
         """

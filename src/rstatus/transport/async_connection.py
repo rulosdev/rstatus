@@ -3,26 +3,25 @@ import contextlib
 import logging
 from typing import Optional
 
-from ..exceptions import ConnectionClosedError
-from ..packets.base import MinecraftPacket
+from ..exceptions import ConnectionClosedError, ProtocolError
+from ..packets.base import MAX_VARINT_BYTES, MinecraftPacket
 from ..utils.compression import CompressionHandler
 
 _log = logging.getLogger('rstatus')
-MAX_VARINT_BYTES: int = 5
 
 
 class AsyncConnection:
     """One non-blocking TCP connection to a Java server, for a status query on the event loop."""
 
-    def __init__(self, address: str, port: int, timeout: int) -> None:
+    def __init__(self, address: str, port: int, timeout: float) -> None:
         """
         :param str address: the resolved server address.
         :param int port: the server port.
-        :param int timeout: the per-read timeout in seconds.
+        :param float timeout: the per-read timeout in seconds.
         """
         self.address: str = address
         self.port: int = port
-        self.timeout: int = timeout
+        self.timeout: float = timeout
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
         self.compression: CompressionHandler = CompressionHandler()
@@ -32,6 +31,14 @@ class AsyncConnection:
         self.reader, self.writer = await asyncio.wait_for(
             asyncio.open_connection(self.address, self.port), timeout=self.timeout)
         _log.debug('connected (async tcp) to %s:%s', self.address, self.port)
+
+    def set_read_timeout(self, seconds: float) -> None:
+        """
+        Change how long a read waits before it gives up.
+
+        :param float seconds: the new timeout, in seconds.
+        """
+        self.timeout = seconds
 
     async def send(self, data: bytes) -> None:
         """
@@ -50,6 +57,7 @@ class AsyncConnection:
         :return bytes: the packet body.
         """
         packet_length: int = await self._read_varint()
+        MinecraftPacket.check_packet_length(packet_length)
 
         try:
             packet_data: bytes = await asyncio.wait_for(self._require_reader().readexactly(packet_length),
@@ -59,15 +67,7 @@ class AsyncConnection:
             raise ConnectionClosedError(f'connection closed with {len(ex.partial)} of {packet_length} bytes read') \
                 from ex
 
-        if self.compression.compression_enabled:
-            uncompressed_length, index = MinecraftPacket.read_varint_from_data(packet_data)
-
-            if uncompressed_length > 0:
-                return self.compression.decompress(packet_data[index:])
-
-            return packet_data[index:]
-
-        return packet_data
+        return MinecraftPacket.read_body(packet_data, self.compression)
 
     async def close(self) -> None:
         """Close the connection, ignoring an error raised while it shuts down."""
@@ -104,8 +104,7 @@ class AsyncConnection:
 
         :return int: the VarInt value.
         """
-        num_read: int = 0
-        result: int = 0
+        raw: bytes = b''
 
         while True:
             try:
@@ -114,17 +113,16 @@ class AsyncConnection:
             except asyncio.IncompleteReadError as ex:
                 raise ConnectionClosedError('connection closed while reading a VarInt') from ex
 
-            value: int = byte[0]
-            result |= (value & 0x7F) << (7 * num_read)
-            num_read += 1
+            raw += byte
 
-            if num_read > MAX_VARINT_BYTES:
-                raise ConnectionClosedError('VarInt is too big (more than 5 bytes)')
-
-            if not value & 0x80:
+            if not byte[0] & 0x80:
                 break
 
-        return result
+            if len(raw) >= MAX_VARINT_BYTES:
+                raise ProtocolError('VarInt is too big (more than 5 bytes)')
+
+        value, _ = MinecraftPacket.read_varint_from_data(raw)
+        return value
 
     def _require_reader(self) -> asyncio.StreamReader:
         """
@@ -178,13 +176,13 @@ class _PongProtocol(asyncio.DatagramProtocol):
             self.future.set_exception(exc)
 
 
-async def bedrock_ping(address: str, port: int, timeout: int, packet: bytes) -> bytes:
+async def bedrock_ping(address: str, port: int, timeout: float, packet: bytes) -> bytes:
     """
     Send one Unconnected Ping and wait for the first datagram back, on the event loop.
 
     :param str address: the server address.
     :param int port: the Bedrock server port.
-    :param int timeout: how long to wait for the pong, in seconds.
+    :param float timeout: how long to wait for the pong, in seconds.
     :param bytes packet: the ping datagram to send.
     :return bytes: the datagram received.
     """

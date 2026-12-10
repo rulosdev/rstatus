@@ -51,3 +51,9 @@ def test_enable_compression_sets_the_threshold() -> None:
 
     assert handler.compression_enabled
     assert handler.compression_threshold == 256
+
+
+def test_strip_codes_removes_every_code() -> None:
+    """Section-sign and ampersand codes, hex ones included, are all removed."""
+    assert ClearResponse.strip_codes('§a§lHi &cthere') == 'Hi there'
+    assert ClearResponse.strip_codes('§x§f§f§0§0§0§0Red') == 'Red'

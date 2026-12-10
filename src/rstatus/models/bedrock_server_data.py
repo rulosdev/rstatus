@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 class MOTD:
     text: str
     original: str
+    plain: str = ''
 
 
 @dataclass

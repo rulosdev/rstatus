@@ -26,6 +26,7 @@ MINI_MESSAGE_CODES: dict[str, str] = {
 }
 
 _WHITESPACE = re.compile(r' +')
+_FORMAT_CODE = re.compile(r'[§&][0-9a-fk-orx]', re.IGNORECASE)
 
 
 class ClearResponse:
@@ -55,3 +56,13 @@ class ClearResponse:
             message = message.replace(tag, f'&{code}')
 
         return message.replace('<newline>', '\n')
+
+    @staticmethod
+    def strip_codes(message: str) -> str:
+        """
+        Remove every '§' and '&' colour and formatting code, leaving the bare text.
+
+        :param str message: a message that may hold colour codes.
+        :return str: the message with no codes.
+        """
+        return _FORMAT_CODE.sub('', message)

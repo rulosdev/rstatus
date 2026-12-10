@@ -17,7 +17,7 @@ pip install -e ".[dev]"
 - Run the checks and make them clean:
 
 ```bash
-ruff check src tests
+ruff check .
 mypy
 pytest
 ```
@@ -25,7 +25,9 @@ pytest
 ## Tests
 
 Tests are offline. Feed recorded bytes and sample JSON to the pure parsing code (`rstatus.codec`) rather than
-hitting a live server. Add or change a test for whatever you change.
+hitting a live server. To test a client end to end, run it against the fake Java and Bedrock servers in
+`tests/test_integration.py`: they listen on localhost and record what the client sent, such as the handshake.
+Add or change a test for whatever you change.
 
 ## A note on the login probe
 

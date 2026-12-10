@@ -70,6 +70,15 @@ class ProtocolVersion:
         return list(cls._versions.keys())
 
     @classmethod
+    def get_latest_protocol(cls) -> int:
+        """
+        Find the newest protocol registered, the one an up-to-date vanilla client announces.
+
+        :return int: the highest registered protocol number.
+        """
+        return max(entry.protocol for entry in cls._versions.values())
+
+    @classmethod
     def initialize_versions(cls) -> None:
         """Register every Minecraft Java Edition release known to this library."""
         cls.register('1.8', 47, ['1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7', '1.8.8', '1.8.9'])

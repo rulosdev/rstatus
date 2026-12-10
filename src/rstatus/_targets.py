@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import Optional
 
 from .exceptions import ResolutionError
@@ -6,6 +7,16 @@ from .utils.resolver import Resolver
 
 DEFAULT_JAVA_PORT: int = 25565
 DEFAULT_BEDROCK_PORT: int = 19132
+PROXY_TYPES: tuple[str, ...] = ('socks4', 'socks5')
+
+
+@dataclass(frozen=True)
+class Target:
+    """Where a query goes: the name announced in the handshake, the address connected to, and the port."""
+
+    host: str
+    address: str
+    port: int
 
 
 def split_target(target: str) -> tuple[str, Optional[int]]:
@@ -30,28 +41,66 @@ def split_target(target: str) -> tuple[str, Optional[int]]:
     return target, None
 
 
-def resolve_target(target: str, default_port: int = DEFAULT_JAVA_PORT) -> tuple[str, int]:
+def resolve_java_target(target: str) -> Target:
     """
-    Resolve a target to an address and a port: an SRV lookup fills a missing port for a domain.
+    Resolve a target for a Java query the way the vanilla client does: a domain with no port follows its SRV record.
 
     :param str target: the server, as a domain or an IP, with an optional ':port'.
-    :param int default_port: the port to use when none is given and there is no SRV record.
-    :return tuple[str, int]: the resolved address and the port.
+    :return Target: the host to announce, the address to connect to and the port.
     """
     host, port = split_target(target)
 
-    if Resolver.is_domain(host):
-        if port is None:
-            port = Resolver.minecraft_port(host) or default_port
+    if not Resolver.is_domain(host):
+        return Target(host, host, port if port is not None else DEFAULT_JAVA_PORT)
 
-        address: Optional[str] = Resolver.domain_resolver(host)
+    # With no port given, an SRV record says which host and port really serve the domain
+    if port is None:
+        record: Optional[tuple[str, int]] = Resolver.minecraft_srv(host)
 
-        if address is None:
-            raise ResolutionError(f'could not resolve domain: {host}')
+        if record is not None:
+            host, port = record
 
-        return address, port
+    return Target(host, _resolve_address(host), port if port is not None else DEFAULT_JAVA_PORT)
 
-    return host, port if port is not None else default_port
+
+def resolve_bedrock_target(target: str) -> Target:
+    """
+    Resolve a target for a Bedrock query: Bedrock has no SRV records, and a missing or Java port means 19132.
+
+    :param str target: the server, as a domain or an IP, with an optional ':port'.
+    :return Target: the host, the address to send to and the port.
+    """
+    host, port = split_target(target)
+    bedrock_port: int = DEFAULT_BEDROCK_PORT if port is None or port == DEFAULT_JAVA_PORT else port
+
+    if not Resolver.is_domain(host):
+        return Target(host, host, bedrock_port)
+
+    return Target(host, _resolve_address(host), bedrock_port)
+
+
+def validate_proxy(proxy_type: Optional[str], proxy_address: Optional[str], proxy_port: Optional[int]) -> None:
+    """
+    Refuse a proxy setting that is incomplete or unknown, so a query never falls back to a direct connection.
+
+    :param Optional[str] proxy_type: 'socks4' or 'socks5', or None for no proxy.
+    :param Optional[str] proxy_address: the proxy address.
+    :param Optional[int] proxy_port: the proxy port.
+    """
+    if proxy_type is None:
+        if proxy_address is not None or proxy_port is not None:
+            raise ValueError('proxy_address and proxy_port need a proxy_type as well')
+
+        return
+
+    if proxy_type.lower() not in PROXY_TYPES:
+        raise ValueError(f'proxy_type must be "socks4" or "socks5", not {proxy_type!r}')
+
+    if not proxy_address or proxy_port is None:
+        raise ValueError('a proxy needs both proxy_address and proxy_port')
+
+    if not 0 < proxy_port <= 65535:
+        raise ValueError(f'proxy_port out of range: {proxy_port}')
 
 
 def enable_debug_logging() -> None:
@@ -65,6 +114,21 @@ def enable_debug_logging() -> None:
     handler: logging.StreamHandler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter('[rstatus] %(message)s'))
     logger.addHandler(handler)
+
+
+def _resolve_address(host: str) -> str:
+    """
+    Resolve a host name to the address to connect to.
+
+    :param str host: the host name.
+    :return str: its address.
+    """
+    address: Optional[str] = Resolver.domain_resolver(host)
+
+    if address is None:
+        raise ResolutionError(f'could not resolve domain: {host}')
+
+    return address
 
 
 def _parse_port(written: str, target: str) -> int:
